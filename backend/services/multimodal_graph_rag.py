@@ -38,7 +38,7 @@ class MultimodalGraphRAG:
         self.db_manager = get_db_manager()
         
         # Neo4j connection
-        self.neo4j_uri = neo4j_uri or os.getenv('NEO4J_URI', 'bolt://localhost:7687')
+        self.neo4j_uri = neo4j_uri or os.getenv('NEO4J_URI', 'neo4j://127.0.0.1:7687')
         self.neo4j_user = neo4j_user or os.getenv('NEO4J_USER', 'neo4j')
         self.neo4j_password = neo4j_password or os.getenv('NEO4J_PASSWORD', 'password')
         

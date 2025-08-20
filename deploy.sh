@@ -83,9 +83,9 @@ setup_environment() {
 # Database Configuration
 DATABASE_URL=postgresql://username:password@localhost:5432/finvoice_prod
 REDIS_URL=redis://localhost:6379
-NEO4J_URI=bolt://localhost:7687
+NEO4J_URI=neo4j://127.0.0.1:7687
 NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=your_neo4j_password
+NEO4J_PASSWORD=password
 
 # OpenAI Integration
 OPENAI_API_KEY=your_openai_api_key

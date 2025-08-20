@@ -66,9 +66,20 @@ class CredentialSecurityService:
         )
         
         # Master encryption key (should be from environment in production)
-        self.master_key = os.getenv('MASTER_ENCRYPTION_KEY', Fernet.generate_key()).encode()
-        if len(self.master_key) == 44:  # Base64 encoded key
-            self.master_key = base64.b64decode(self.master_key)
+        master_key_env = os.getenv('MASTER_ENCRYPTION_KEY')
+        if master_key_env:
+            try:
+                # Try to decode as base64 if it looks like a base64 string
+                if len(master_key_env) == 44 and master_key_env.endswith('='):
+                    self.master_key = base64.b64decode(master_key_env)
+                else:
+                    self.master_key = master_key_env.encode()
+            except:
+                # If base64 decode fails, use as string
+                self.master_key = master_key_env.encode()
+        else:
+            # Generate new key if not provided
+            self.master_key = Fernet.generate_key()
         
         # Session settings
         self.session_timeout_minutes = 30
