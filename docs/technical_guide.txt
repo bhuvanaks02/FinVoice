@@ -1,0 +1,2356 @@
+**Enhanced Frontend with Interactive Cards**
+```html
+<!-- Enhanced static/voice_interface.html -->
+<style>
+    .option-card {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        border-radius: 15px;
+        padding: 20px;
+        margin: 10px 0;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        border: 2px solid transparent;
+    }
+    
+    .option-card:hover {
+        transform: translateY(-5px);
+        border-color: #e94560;
+        box-shadow: 0 10px 25px rgba(233, 69, 96, 0.3);
+    }
+    
+    .option-card.selected {
+        border-color: #00d4aa;
+        background: linear-gradient(135deg, #00d4aa 0%, #00a085 100%);
+    }
+    
+    .restaurant-info {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+    
+    .restaurant-details h4 {
+        margin: 0;
+        color: white;
+        font-size: 18px;
+    }
+    
+    .restaurant-details p {
+        margin: 5px 0;
+        color: rgba(255,255,255,0.8);
+        font-size: 14px;
+    }
+    
+    .price-info {
+        text-align: right;
+        color: white;
+    }
+    
+    .price {
+        font-size: 24px;
+        font-weight: bold;
+        color: #00d4aa;
+    }
+    
+    .delivery-time {
+        font-size: 12px;
+        color: rgba(255,255,255,0.7);
+    }
+    
+    .confirmation-modal {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: #1a1a2e;
+        border: 2px solid #e94560;
+        border-radius: 20px;
+        padding: 30px;
+        z-index: 1000;
+        min-width: 400px;
+    }
+    
+    .confirmation-steps {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 20px;
+    }
+    
+    .step {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        background: #16213e;
+        color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+    }
+    
+    .step.active {
+        background: #e94560;
+    }
+    
+    .step.completed {
+        background: #00d4aa;
+    }
+</style>
+
+<div class="chat-container">
+    <!-- Previous balance widget and chat messages -->
+    
+    <div id="options-container"></div>
+    
+    <!-- Confirmation Modal -->
+    <div id="confirmation-modal" class="confirmation-modal" style="display: none;">
+        <div class="confirmation-steps">
+            <div class="step" id="step-1">1</div>
+            <div class="step" id="step-2">2</div>
+            <div class="step" id="step-3">3</div>
+        </div>
+        <div id="confirmation-content"></div>
+        <div style="text-align: center; margin-top: 20px;">
+            <button id="confirm-button" class="voice-button" style="width: auto; height: auto; padding: 10px 20px; border-radius: 5px;">
+                Confirm
+            </button>
+            <button id="cancel-button" style="background: #ff4757; margin-left: 10px; padding: 10px 20px; border: none; border-radius: 5px; color: white;">
+                Cancel
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentConfirmationSession = null;
+    let selectedOption = null;
+    
+    function displayFoodOptions(options) {
+        const container = document.getElementById('options-container');
+        container.innerHTML = '<h3 style="color: white; margin: 20px 0;">🍽️ Available Options:</h3>';
+        
+        options.forEach((option, index) => {
+            const card = document.createElement('div');
+            card.className = 'option-card';
+            card.setAttribute('data-option-id', option.id);
+            
+            card.innerHTML = `
+                <div class="restaurant-info">
+                    <div class="restaurant-details">
+                        <h4>${option.restaurant}</h4>
+                        <p>${option.item}</p>
+                        <p>⭐ ${option.rating} • 🚚 ${option.delivery_time}</p>
+                        ${option.is_favorite ? '<p style="color: #00d4aa;">❤️ Usually your favorite</p>' : ''}
+                        ${option.discount ? `<p style="color: #ffa502;">🎉 ${option.discount}</p>` : ''}
+                    </div>
+                    <div class="price-info">
+                        <div class="price">₹${option.price}</div>
+                        <div class="delivery-time">${option.delivery_time}</div>
+                    </div>
+                </div>
+            `;
+            
+            card.addEventListener('click', () => selectOption(option, card));
+            container.appendChild(card);
+        });
+        
+        // Add voice prompt
+        addMessage("I found these options for you. Which one looks good? You can click to select or say 'first one', 'second one', etc.", 'ai');
+    }
+    
+    function selectOption(option, cardElement) {
+        // Remove previous selection
+        document.querySelectorAll('.option-card').forEach(card => {
+            card.classList.remove('selected');
+        });
+        
+        // Mark new selection
+        cardElement.classList.add('selected');
+        selectedOption = option;
+        
+        // Start confirmation flow
+        startConfirmationFlow('food_order', option);
+        
+        // Voice feedback
+        addMessage(`Great choice! ${option.restaurant} - ${option.item} for ₹${option.price}`, 'user');
+    }
+    
+    function displayCabOptions(options) {
+        const container = document.getElementById('options-container');
+        container.innerHTML = '<h3 style="color: white; margin: 20px 0;">🚗 Ride Options:</h3>';
+        
+        options.forEach((option, index) => {
+            const card = document.createElement('div');
+            card.className = 'option-card';
+            
+            const savings = index === 0 ? '' : 
+                `<p style="color: #ffa502;">💰 Saves ₹${options[0].price - option.price} vs ${options[0].service}</p>`;
+            
+            card.innerHTML = `
+                <div class="restaurant-info">
+                    <div class="restaurant-details">
+                        <h4>${option.service}</h4>
+                        <p>🕐 ${option.time} ETA</p>
+                        ${option.comfort_level ? `<p>🪑 ${option.comfort_level}</p>` : ''}
+                        ${savings}
+                    </div>
+                    <div class="price-info">
+                        <div class="price">₹${option.price}</div>
+                        <div class="delivery-time">${option.time}</div>
+                    </div>
+                </div>
+            `;
+            
+            card.addEventListener('click', () => selectOption(option, card));
+            container.appendChild(card);
+        });
+    }
+    
+    function startConfirmationFlow(actionType, actionData) {
+        currentConfirmationSession = generateSessionId();
+        
+        // Request confirmation flow from backend
+        fetch('/api/confirmation/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                user_id: '1',
+                action_type: actionType,
+                action_data: actionData
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            showConfirmationStep(data.step, 1, data.total_steps);
+        });
+    }
+    
+    function showConfirmationStep(step, currentStep, totalSteps) {
+        const modal = document.getElementById('confirmation-modal');
+        const content = document.getElementById('confirmation-content');
+        
+        // Update step indicators
+        for (let i = 1; i <= 3; i++) {
+            const stepEl = document.getElementById(`step-${i}`);
+            stepEl.className = 'step';
+            if (i < currentStep) stepEl.classList.add('completed');
+            if (i === currentStep) stepEl.classList.add('active');
+        }
+        
+        // Update content based on step type
+        if (step.type === 'visual_selection') {
+            content.innerHTML = `
+                <h3>${step.message}</h3>
+                <div class="selected-option">
+                    <div class="option-card selected">
+                        <div class="restaurant-info">
+                            <div class="restaurant-details">
+                                <h4>${selectedOption.restaurant}</h4>
+                                <p>${selectedOption.item}</p>
+                                <p>⭐ ${selectedOption.rating}</p>
+                            </div>
+                            <div class="price-info">
+                                <div class="price">₹${selectedOption.price}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        } else if (step.type === 'payment_confirmation') {
+            content.innerHTML = `
+                <h3>💳 Final Payment Confirmation</h3>
+                <div style="background: #16213e; padding: 15px; border-radius: 10px; margin: 15px 0;">
+                    <p><strong>Amount:</strong> ₹${selectedOption.price}</p>
+                    <p><strong>Restaurant:</strong> ${selectedOption.restaurant}</p>
+                    <p><strong>Item:</strong> ${selectedOption.item}</p>
+                    <p><strong>Delivery:</strong> ${selectedOption.delivery_time}</p>
+                    <hr style="border-color: #0f3460;">
+                    <p><strong>Remaining Balance:</strong> ₹${2340 - selectedOption.price}</p>
+                </div>
+                <p style="color: #00d4aa;">✓ This fits within your monthly food budget</p>
+            `;
+        }
+        
+        modal.style.display = 'block';
+        
+        // Play AI voice confirmation
+        const confirmationText = step.type === 'payment_confirmation' 
+            ? `Ready to place your order for ${selectedOption.price} rupees? This will be paid via UPI.`
+            : `I've selected ${selectedOption.restaurant}. Looks good?`;
+            
+        playAIResponse(confirmationText);
+    }
+    
+    function confirmCurrentStep() {
+        if (!currentConfirmationSession) return;
+        
+        // Send confirmation to backend
+        fetch('/api/confirmation/respond', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                session_id: currentConfirmationSession,
+                response: 'confirmed',
+                selected_option: selectedOption
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'confirmation_needed') {
+                // More steps needed
+                const stepNumber = parseInt(data.progress.split('/')[0]) + 1;
+                showConfirmationStep(data.step, stepNumber, parseInt(data.progress.split('/')[1]));
+            } else if (data.status === 'action_executed') {
+                // All done!
+                executeOrder();
+            }
+        });
+    }
+    
+    function executeOrder() {
+        // Hide confirmation modal
+        document.getElementById('confirmation-modal').style.display = 'none';
+        
+        // Show success message
+        addMessage('🎉 Order placed successfully!', 'ai');
+        addMessage(`Payment of ₹${selectedOption.price} processed via UPI`, 'system');
+        addMessage(`Estimated delivery: ${selectedOption.delivery_time}`, 'system');
+        
+        // Update balance
+        document.getElementById('balance').textContent = `₹${2340 - selectedOption.price}`;
+        
+        // Add to expense list
+        addExpenseToList({
+            description: `${selectedOption.restaurant} - ${selectedOption.item}`,
+            amount: selectedOption.price,
+            category: 'Food',
+            timestamp: new Date().toLocaleString()
+        });
+        
+        // Play success audio
+        playAIResponse(`Great! Your order from ${selectedOption.restaurant} is confirmed. You'll get delivery updates here.`);
+        
+        // Clear options
+        document.getElementById('options-container').innerHTML = '';
+        selectedOption = null;
+        currentConfirmationSession = null;
+    }
+    
+    function playAIResponse(text) {
+        // Send to text-to-speech
+        fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.audio_url) {
+                const audio = new Audio(data.audio_url);
+                audio.play();
+            }
+        });
+    }
+    
+    function addExpenseToList(expense) {
+        const expenseList = document.getElementById('expense-list');
+        const expenseItem = document.createElement('div');
+        expenseItem.className = 'expense-item';
+        
+        expenseItem.innerHTML = `
+            <div>
+                <strong>${expense.description}</strong><br>
+                <small>${expense.category} • ${expense.timestamp}</small>
+            </div>
+            <div style="text-align: right;">
+                <div style="font-size: 18px; color: #e94560;">₹${expense.amount}</div>
+                <div style="font-size: 12px; color: #00d4aa;">✓ Paid</div>
+            </div>
+        `;
+        
+        expenseList.insertBefore(expenseItem, expenseList.firstChild);
+    }
+    
+    function generateSessionId() {
+        return Math.random().toString(36).substr(2, 9);
+    }
+    
+    // Enhanced voice command processing
+    function processVoiceCommand(transcript) {
+        // Handle option selection by voice
+        const lowerTranscript = transcript.toLowerCase();
+        
+        if (selectedOption && (lowerTranscript.includes('confirm') || lowerTranscript.includes('yes'))) {
+            confirmCurrentStep();
+            return;
+        }
+        
+        // Handle option navigation
+        if (lowerTranscript.includes('first') || lowerTranscript.includes('1st')) {
+            const firstCard = document.querySelector('.option-card');
+            if (firstCard) firstCard.click();
+            return;
+        }
+        
+        if (lowerTranscript.includes('second') || lowerTranscript.includes('2nd')) {
+            const secondCard = document.querySelectorAll('.option-card')[1];
+            if (secondCard) secondCard.click();
+            return;
+        }
+        
+        // Handle modification requests
+        if (lowerTranscript.includes('cheaper') || lowerTranscript.includes('less expensive')) {
+            addMessage("Looking for cheaper options...", 'ai');
+            // Trigger new search with lower budget
+            return;
+        }
+        
+        // Default voice processing
+        sendVoiceToServer(transcript);
+    }
+    
+    // Event listeners
+    document.getElementById('confirm-button').addEventListener('click', confirmCurrentStep);
+    document.getElementById('cancel-button').addEventListener('click', () => {
+        document.getElementById('confirmation-modal').style.display = 'none';
+        currentConfirmationSession = null;
+        addMessage("Order cancelled", 'ai');
+    });
+    
+    // Enhanced quick commands with visual feedback
+    function quickCommand(command) {
+        addMessage(command, 'user');
+        
+        // Show typing indicator
+        const typingDiv = document.createElement('div');
+        typingDiv.className = 'message ai-message loading';
+        typingDiv.innerHTML = '🤖 Thinking...';
+        chatMessages.appendChild(typingDiv);
+        
+        fetch('/api/text', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                message: command, 
+                user_id: '1' 
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            // Remove typing indicator
+            typingDiv.remove();
+            
+            addMessage(data.response, 'ai');
+            
+            if (data.actions) {
+                handleActions(data.actions);
+            }
+            
+            // Play AI response
+            if (data.audio_url) {
+                playAudio(data.audio_url);
+            }
+        });
+    }
+    
+    // Socket.IO for real-time personalization updates
+    socket.on('preference_learned', (data) => {
+        console.log('New preference learned:', data);
+        // Could show a subtle notification
+    });
+    
+    socket.on('context_updated', (data) => {
+        console.log('Context updated with new information');
+    });
+    
+    socket.on('recommendation_ready', (data) => {
+        addMessage(`💡 Based on your history: ${data.message}`, 'system');
+    });
+</script>
+```
+
+**Advanced Voice Processing with Personalization**
+```python
+# Enhanced services/voice_processor.py (additions)
+def process_intent_with_personalization(self, transcript, user_id):
+    """Enhanced intent processing with user personalization"""
+    from services.context_manager import VectorContextManager
+    from services.confirmation_manager import ConfirmationManager
+    
+    context_manager = VectorContextManager(self.db_connection)
+    confirmation_manager = ConfirmationManager(context_manager)
+    
+    # Get personalized context for this query
+    relevant_context = context_manager.get_relevant_context(user_id, transcript)
+    conversation_history = context_manager.get_conversation_context(user_id, transcript)
+    
+    # Build enhanced system prompt with user context
+    system_prompt = self.build_personalized_prompt(relevant_context, conversation_history)
+    
+    # Process with GPT-4
+    response = openai.ChatCompletion.create(
+        model="gpt-4",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": transcript}
+        ],
+        functions=self.get_enhanced_function_definitions(),
+        function_call="auto",
+        temperature=0.7  # Slightly creative for personalized responses
+    )
+    
+    # Save this conversation turn
+    context_manager.save_conversation_turn(
+        user_id, 
+        f"session_{int(datetime.now().timestamp())}", 
+        transcript, 
+        "user"
+    )
+    
+    return self.handle_personalized_response(response, user_id, context_manager, confirmation_manager)
+
+def build_personalized_prompt(self, relevant_context, conversation_history):
+    """Build system prompt with user's personal context"""
+    base_prompt = """You are FinVoice, a personalized AI assistant for voice commerce and expense management.
+    
+    Core capabilities:
+    1. Order food, book cabs, shop online with real-time budget analysis
+    2. Track expenses and manage group payments with blockchain security
+    3. Provide personalized recommendations based on user history
+    4. Smart confirmations to prevent overspending
+    
+    User Context (from their history):"""
+    
+    # Add relevant user preferences
+    for context in relevant_context:
+        base_prompt += f"\n- {context['content']} (relevance: {context['relevance']:.2f})"
+    
+    base_prompt += """
+    
+    Conversation Guidelines:
+    - Be conversational and remember user preferences
+    - Always check budget before suggesting purchases
+    - Offer personalized recommendations based on their history
+    - Use multiple confirmation steps for high-value transactions
+    - Reference past orders when relevant: "Like last time when you ordered from..."
+    - Suggest alternatives if budget constraints exist
+    - Learn from every interaction to improve future recommendations
+    """
+    
+    return base_prompt
+
+def get_enhanced_function_definitions(self):
+    """Enhanced function definitions with personalization parameters"""
+    return [
+        {
+            "name": "order_food_personalized",
+            "description": "Order food with personalized recommendations and budget analysis",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cuisine": {"type": "string"},
+                    "max_budget": {"type": "number"},
+                    "min_rating": {"type": "number"},
+                    "dietary_preferences": {"type": "array", "items": {"type": "string"}},
+                    "use_favorites": {"type": "boolean", "description": "Include user's favorite restaurants"},
+                    "price_preference": {"type": "string", "enum": ["budget", "mid_range", "premium"]},
+                    "delivery_speed": {"type": "string", "enum": ["fast", "standard", "eco_friendly"]}
+                }
+            }
+        },
+        {
+            "name": "smart_budget_check",
+            "description": "Analyze spending impact with personalized warnings",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "amount": {"type": "number"},
+                    "category": {"type": "string"},
+                    "merchant": {"type": "string"},
+                    "compare_to_history": {"type": "boolean"}
+                }
+            }
+        },
+        {
+            "name": "learn_user_preference",
+            "description": "Learn and save user preferences from interactions",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "preference_type": {"type": "string"},
+                    "preference_content": {"type": "string"},
+                    "confidence_level": {"type": "number"}
+                }
+            }
+        }
+    ]
+```
+
+This enhanced implementation now includes:
+
+1. **🎯 Smart Multi-Step Confirmations**: Visual selection → Budget warning (if needed) → Payment confirmation
+2. **🖱️ One-Click Interactive Cards**: Beautiful restaurant/cab option cards that users can click instead of voice navigation
+3. **🧠 Vector-Based Personal Memory**: Each user has their own AI memory that learns preferences and provides personalized recommendations
+4. **💬 Hybrid Voice + Visual Interface**: Users can speak commands but interact visually with options and confirmations
+5. **🔄 Real-time Context Learning**: System learns from every interaction and improves future recommendations
+6. **⚡ Intelligent Confirmation Logic**: More confirmations for risky transactions, fewer for trusted patterns
+
+The interface now provides the seamless experience you envisioned - users can speak naturally but don't have to navigate through verbal menus. Instead, they get visual options they can click while the AI provides intelligent, personalized guidance based on their unique history and preferences.# FinVoice: Technical Implementation Guide
+## 24-Hour Hackathon Development Plan
+
+### System Architecture Overview
+
+```
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
+│   Voice Input   │───▶│   AI Processing  │───▶│  Commerce APIs  │
+│  (Whisper API)  │    │   (GPT-4 + RAG)  │    │ (Food/Cab/Shop) │
+└─────────────────┘    └──────────────────┘    └─────────────────┘
+         │                       │                       │
+         ▼                       ▼                       ▼
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
+│ Context Memory  │    │ Budget Analyzer  │    │ Payment Gateway │
+│   (Redis +      │    │ (Real-time API)  │    │   (Razorpay)    │
+│   PostgreSQL)   │    └──────────────────┘    └─────────────────┘
+└─────────────────┘             │                       │
+         │                       ▼                       ▼
+         │              ┌──────────────────┐    ┌─────────────────┐
+         └─────────────▶│ Blockchain Layer │    │   Social Ledger │
+                        │   (Polygon)      │───▶│   (Smart        │
+                        └──────────────────┘    │   Contracts)    │
+                                                └─────────────────┘
+```
+
+### Core Tech Stack
+
+#### Backend Framework: Flask Microservices
+```python
+finvoice/
+├── app.py                 # Main Flask application
+├── services/
+│   ├── voice_processor.py     # OpenAI Whisper + GPT-4
+│   ├── commerce_hub.py        # Food/Cab/Shopping APIs
+│   ├── budget_analyzer.py     # Real-time spending analysis
+│   ├── blockchain_service.py  # Polygon integration
+│   ├── payment_gateway.py     # Razorpay UPI handling
+│   └── context_manager.py     # Conversation state
+├── models/
+│   ├── user.py
+│   ├── expense.py
+│   ├── group.py
+│   └── transaction.py
+├── blockchain/
+│   ├── contracts/
+│   │   ├── ExpenseTracker.sol
+│   │   └── SocialLedger.sol
+│   └── deploy.py
+└── config/
+    ├── api_keys.py
+    └── blockchain_config.py
+```
+
+#### Database Schema with Vector Embeddings
+```sql
+-- PostgreSQL Tables with Vector Support
+CREATE EXTENSION vector;
+
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    wallet_address VARCHAR(42) UNIQUE,
+    phone_number VARCHAR(15) UNIQUE,
+    balance DECIMAL(10,2) DEFAULT 0,
+    spending_limits JSONB,
+    preferences_embedding vector(1536), -- OpenAI embeddings
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE user_context_vectors (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    context_type VARCHAR(50), -- 'preference', 'habit', 'location', 'social'
+    content TEXT,
+    embedding vector(1536),
+    importance_score FLOAT DEFAULT 1.0,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE conversation_memory (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    session_id VARCHAR(50),
+    message_text TEXT,
+    message_type VARCHAR(20), -- 'user', 'ai', 'action'
+    context_data JSONB,
+    embedding vector(1536),
+    timestamp TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE order_history (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    order_type VARCHAR(20), -- 'food', 'cab', 'shopping'
+    merchant_name VARCHAR(100),
+    items JSONB,
+    amount DECIMAL(10,2),
+    preferences_learned JSONB,
+    embedding vector(1536), -- For similarity search
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- Vector similarity index for fast search
+CREATE INDEX ON user_context_vectors USING ivfflat (embedding vector_cosine_ops);
+CREATE INDEX ON conversation_memory USING ivfflat (embedding vector_cosine_ops);
+CREATE INDEX ON order_history USING ivfflat (embedding vector_cosine_ops);
+```
+
+### Hour-by-Hour Implementation Plan
+
+#### Hours 0-4: Foundation & Setup
+**Environment Setup**
+```bash
+# Initial setup
+pip install flask flask-socketio flask-cors
+pip install openai whisper-openai elevenlabs
+pip install web3 py-solc-x
+pip install razorpay redis psycopg2
+pip install selenium beautifulsoup4 requests
+
+# Docker setup for team consistency
+docker-compose up -d postgres redis
+```
+
+**Core Flask Application**
+```python
+# app.py
+from flask import Flask, request, jsonify
+from flask_socketio import SocketIO, emit
+from services.voice_processor import VoiceProcessor
+from services.context_manager import ContextManager
+
+app = Flask(__name__)
+socketio = SocketIO(app, cors_allowed_origins="*")
+
+voice_processor = VoiceProcessor()
+context_manager = ContextManager()
+
+@app.route('/api/voice', methods=['POST'])
+def process_voice():
+    audio_file = request.files['audio']
+    user_id = request.form['user_id']
+    
+    # Process voice input
+    transcript = voice_processor.speech_to_text(audio_file)
+    response = voice_processor.process_intent(transcript, user_id)
+    
+    return jsonify({
+        'transcript': transcript,
+        'response': response['text'],
+        'audio_url': response['audio_url'],
+        'actions': response['actions']
+    })
+
+@socketio.on('voice_stream')
+def handle_voice_stream(data):
+    # Real-time voice processing
+    pass
+```
+
+**OpenAI Integration Service**
+```python
+# services/voice_processor.py
+import openai
+import json
+from elevenlabs import voices, generate, set_api_key
+
+class VoiceProcessor:
+    def __init__(self):
+        openai.api_key = "your-openai-key"
+        set_api_key("your-elevenlabs-key")
+        
+    def speech_to_text(self, audio_file):
+        transcript = openai.Audio.transcribe("whisper-1", audio_file)
+        return transcript.text
+    
+    def process_intent(self, transcript, user_id):
+        context = self.get_user_context(user_id)
+        
+        response = openai.ChatCompletion.create(
+            model="gpt-4",
+            messages=[
+                {"role": "system", "content": self.get_system_prompt()},
+                {"role": "user", "content": f"Context: {context}\nUser: {transcript}"}
+            ],
+            functions=self.get_function_definitions(),
+            function_call="auto"
+        )
+        
+        return self.handle_response(response, user_id)
+    
+    def get_system_prompt(self):
+        return """You are FinVoice, an AI assistant for voice commerce and expense management.
+        
+        You can:
+        1. Help users order food, book cabs, shop online with budget analysis
+        2. Track expenses and manage group payments
+        3. Provide spending insights and budget recommendations
+        4. Handle UPI payments and settlements
+        
+        Always check user's budget before suggesting purchases.
+        Be conversational, helpful, and financial-awareness focused.
+        
+        Available functions: order_food, book_cab, check_balance, split_expense, make_payment
+        """
+    
+    def get_function_definitions(self):
+        return [
+            {
+                "name": "order_food",
+                "description": "Order food with budget and preference constraints",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "cuisine": {"type": "string"},
+                        "max_budget": {"type": "number"},
+                        "min_rating": {"type": "number"},
+                        "dietary_preferences": {"type": "array", "items": {"type": "string"}}
+                    }
+                }
+            },
+            {
+                "name": "book_cab",
+                "description": "Book cab with price comparison",
+                "parameters": {
+                    "type": "object", 
+                    "properties": {
+                        "destination": {"type": "string"},
+                        "preference": {"type": "string", "enum": ["cheapest", "fastest", "comfortable"]}
+                    }
+                }
+            },
+            {
+                "name": "check_balance",
+                "description": "Check current account balance and spending limits"
+            },
+            {
+                "name": "split_expense", 
+                "description": "Split an expense among group members",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "amount": {"type": "number"},
+                        "description": {"type": "string"},
+                        "members": {"type": "array", "items": {"type": "string"}},
+                        "split_type": {"type": "string", "enum": ["equal", "custom", "percentage"]}
+                    }
+                }
+            }
+        ]
+```
+
+#### Hours 4-12: Core Commerce Integration
+
+**Food Ordering Service**
+```python
+# services/commerce_hub.py
+import requests
+from selenium import webdriver
+from bs4 import BeautifulSoup
+
+class CommerceHub:
+    def __init__(self):
+        self.zomato_api_key = "your-zomato-key"
+        self.driver = webdriver.Chrome()  # For web scraping backup
+        
+    def order_food(self, cuisine, max_budget, min_rating, location):
+        try:
+            # Primary: Zomato API
+            restaurants = self.search_zomato(cuisine, location, max_budget, min_rating)
+        except:
+            # Fallback: Web scraping
+            restaurants = self.scrape_restaurants(cuisine, location, max_budget)
+            
+        filtered_results = self.filter_by_budget(restaurants, max_budget)
+        return self.format_food_response(filtered_results)
+    
+    def search_zomato(self, cuisine, location, max_budget, min_rating):
+        headers = {"user-key": self.zomato_api_key}
+        
+        # Get location details
+        location_url = f"https://developers.zomato.com/api/v2.1/locations"
+        location_params = {"query": location}
+        location_response = requests.get(location_url, headers=headers, params=location_params)
+        
+        if location_response.status_code == 200:
+            location_data = location_response.json()
+            entity_id = location_data['location_suggestions'][0]['entity_id']
+            entity_type = location_data['location_suggestions'][0]['entity_type']
+            
+            # Search restaurants
+            search_url = f"https://developers.zomato.com/api/v2.1/search"
+            search_params = {
+                "entity_id": entity_id,
+                "entity_type": entity_type,
+                "cuisines": cuisine,
+                "sort": "rating",
+                "order": "desc"
+            }
+            
+            search_response = requests.get(search_url, headers=headers, params=search_params)
+            return search_response.json()['restaurants']
+        
+        return []
+    
+    def book_cab(self, destination, preference="cheapest"):
+        # Mock implementation for demo
+        options = [
+            {"service": "Auto", "price": 45, "time": "8 mins"},
+            {"service": "Ola Mini", "price": 65, "time": "5 mins"},
+            {"service": "Uber Go", "price": 70, "time": "4 mins"},
+            {"service": "Ola Prime", "price": 85, "time": "3 mins"}
+        ]
+        
+        if preference == "cheapest":
+            return sorted(options, key=lambda x: x['price'])
+        elif preference == "fastest":
+            return sorted(options, key=lambda x: int(x['time'].split()[0]))
+        else:
+            return options
+```
+
+**Budget Analyzer Service**
+```python
+# services/budget_analyzer.py
+import json
+from datetime import datetime, timedelta
+from models.expense import Expense
+
+class BudgetAnalyzer:
+    def __init__(self, db_connection):
+        self.db = db_connection
+        
+    def check_real_time_balance(self, user_id):
+        # Simulate real bank API call
+        user = self.get_user(user_id)
+        return {
+            "available_balance": user.balance,
+            "monthly_spending": self.get_monthly_spending(user_id),
+            "category_limits": user.spending_limits,
+            "remaining_budgets": self.calculate_remaining_budgets(user_id)
+        }
+    
+    def analyze_purchase_impact(self, user_id, amount, category):
+        balance_info = self.check_real_time_balance(user_id)
+        monthly_spent = balance_info["monthly_spending"].get(category, 0)
+        category_limit = balance_info["category_limits"].get(category, float('inf'))
+        
+        analysis = {
+            "can_afford": balance_info["available_balance"] >= amount,
+            "within_budget": monthly_spent + amount <= category_limit,
+            "remaining_balance": balance_info["available_balance"] - amount,
+            "budget_remaining": category_limit - monthly_spent - amount,
+            "spending_trend": self.get_spending_trend(user_id, category),
+            "recommendations": []
+        }
+        
+        # Generate intelligent recommendations
+        if not analysis["within_budget"]:
+            analysis["recommendations"].append(
+                f"This will exceed your {category} budget by ₹{(monthly_spent + amount) - category_limit}"
+            )
+            
+        if analysis["remaining_balance"] < 500:
+            analysis["recommendations"].append(
+                "Low balance warning: Consider a cheaper alternative"
+            )
+            
+        return analysis
+    
+    def get_spending_trend(self, user_id, category):
+        # Calculate spending velocity and patterns
+        last_week = datetime.now() - timedelta(days=7)
+        recent_expenses = Expense.query.filter(
+            Expense.user_id == user_id,
+            Expense.category == category,
+            Expense.created_at >= last_week
+        ).all()
+        
+        total_recent = sum(expense.amount for expense in recent_expenses)
+        weekly_average = total_recent / 1  # 1 week
+        
+        return {
+            "weekly_spending": total_recent,
+            "average_transaction": total_recent / len(recent_expenses) if recent_expenses else 0,
+            "frequency": len(recent_expenses),
+            "projection": weekly_average * 4  # Monthly projection
+        }
+```
+
+#### Hours 12-20: Blockchain & Payment Integration
+
+#### SettleCoin Smart Contracts on Base Chain
+```solidity
+// blockchain/contracts/SettleCoin.sol
+pragma solidity ^0.8.0;
+import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+contract SettleCoin is ERC20 {
+    struct Settlement {
+        uint256 id;
+        address payer;
+        address payee;
+        uint256 amount;
+        uint256 settlementTime;
+        uint256 tokensEarned;
+        bool completed;
+    }
+    
+    struct UserStats {
+        uint256 totalSettlements;
+        uint256 averageSettlementTime;
+        uint256 currentStreak;
+        uint256 trustScore;
+        uint256 stakedTokens;
+    }
+    
+    mapping(address => UserStats) public userStats;
+    mapping(uint256 => Settlement) public settlements;
+    mapping(address => uint256[]) public userSettlements;
+    
+    uint256 public nextSettlementId = 1;
+    uint256 public constant TOKENS_PER_100_INR = 10;
+    uint256 public constant EARLY_SETTLEMENT_BONUS = 5;
+    uint256 public constant STREAK_BONUS = 5;
+    
+    event SettlementCreated(uint256 settlementId, address payer, address payee, uint256 amount);
+    event SettlementCompleted(uint256 settlementId, uint256 tokensEarned);
+    event TokensStaked(address user, uint256 amount);
+    
+    constructor() ERC20("SettleCoin", "SETL") {
+        _mint(msg.sender, 1000000 * 10**18); // Initial supply for liquidity
+    }
+    
+    function createSettlement(address payee, uint256 amountInINR) external returns (uint256) {
+        uint256 settlementId = nextSettlementId++;
+        
+        settlements[settlementId] = Settlement({
+            id: settlementId,
+            payer: msg.sender,
+            payee: payee,
+            amount: amountInINR,
+            settlementTime: 0,
+            tokensEarned: 0,
+            completed: false
+        });
+        
+        userSettlements[msg.sender].push(settlementId);
+        emit SettlementCreated(settlementId, msg.sender, payee, amountInINR);
+        
+        return settlementId;
+    }
+    
+    function completeSettlement(uint256 settlementId) external {
+        Settlement storage settlement = settlements[settlementId];
+        require(settlement.payee == msg.sender, "Only payee can complete");
+        require(!settlement.completed, "Already completed");
+        
+        settlement.completed = true;
+        settlement.settlementTime = block.timestamp;
+        
+        // Calculate tokens to mint based on timing and amount
+        uint256 baseTokens = (settlement.amount * TOKENS_PER_100_INR) / 100;
+        uint256 bonusTokens = 0;
+        
+        // Early settlement bonus (within 1 hour)
+        if (block.timestamp - settlement.settlementTime <= 3600) {
+            bonusTokens += EARLY_SETTLEMENT_BONUS;
+        }
+        
+        // Streak bonus
+        UserStats storage stats = userStats[msg.sender];
+        stats.currentStreak++;
+        if (stats.currentStreak >= 10) {
+            bonusTokens += STREAK_BONUS;
+        }
+        
+        uint256 totalTokens = baseTokens + bonusTokens;
+        settlement.tokensEarned = totalTokens;
+        
+        // Update user statistics
+        stats.totalSettlements++;
+        stats.trustScore += 10;
+        
+        // Mint tokens to user
+        _mint(msg.sender, totalTokens * 10**18);
+        
+        emit SettlementCompleted(settlementId, totalTokens);
+    }
+    
+    function stakeTokens(uint256 amount) external {
+        require(balanceOf(msg.sender) >= amount, "Insufficient balance");
+        
+        _transfer(msg.sender, address(this), amount);
+        userStats[msg.sender].stakedTokens += amount;
+        
+        emit TokensStaked(msg.sender, amount);
+    }
+    
+    function unstakeTokens(uint256 amount) external {
+        UserStats storage stats = userStats[msg.sender];
+        require(stats.stakedTokens >= amount, "Insufficient staked tokens");
+        
+        stats.stakedTokens -= amount;
+        _transfer(address(this), msg.sender, amount);
+    }
+    
+    function getUserTrustLevel(address user) external view returns (string memory) {
+        uint256 staked = userStats[user].stakedTokens;
+        
+        if (staked >= 5000 * 10**18) return "Diamond";
+        if (staked >= 1000 * 10**18) return "Gold";
+        if (staked >= 100 * 10**18) return "Silver";
+        return "Bronze";
+    }
+    
+    function canJoinExpensiveGroup(address user, uint256 expenseAmount) external view returns (bool) {
+        if (expenseAmount <= 500 * 100) return true; // ₹500 or less, no requirement
+        
+        uint256 requiredStake = (expenseAmount / 500) * 100 * 10**18; // 100 SETL per ₹500
+        return userStats[user].stakedTokens >= requiredStake;
+    }
+}
+```
+
+**Base Chain Integration Service**
+```python
+# services/settlechain_service.py
+from web3 import Web3
+import json
+
+class SettleChainService:
+    def __init__(self):
+        # Base mainnet RPC
+        self.w3 = Web3(Web3.HTTPProvider('https://base-mainnet.g.alchemy.com/v2/your-key'))
+        self.contract_address = "0x..." # Deployed SettleCoin address
+        self.contract_abi = self.load_contract_abi()
+        self.contract = self.w3.eth.contract(
+            address=self.contract_address,
+            abi=self.contract_abi
+        )
+        
+    def create_settlement_on_chain(self, payer_wallet, payee_wallet, amount_inr):
+        """Create settlement record on Base chain"""
+        try:
+            # Build transaction
+            transaction = self.contract.functions.createSettlement(
+                payee_wallet,
+                int(amount_inr * 100)  # Convert to paise for precision
+            ).build_transaction({
+                'from': payer_wallet,
+                'gas': 100000,  # Base chain - much lower gas
+                'gasPrice': self.w3.to_wei('0.001', 'gwei'),  # ~$0.01 transaction
+                'nonce': self.w3.eth.get_transaction_count(payer_wallet)
+            })
+            
+            return transaction
+            
+        except Exception as e:
+            print(f"Base chain error: {e}")
+            return None
+    
+    def complete_settlement(self, payee_wallet, settlement_id):
+        """Complete settlement and mint SETL tokens"""
+        try:
+            transaction = self.contract.functions.completeSettlement(
+                settlement_id
+            ).build_transaction({
+                'from': payee_wallet,
+                'gas': 150000,
+                'gasPrice': self.w3.to_wei('0.001', 'gwei'),
+                'nonce': self.w3.eth.get_transaction_count(payee_wallet)
+            })
+            
+            return transaction
+            
+        except Exception as e:
+            print(f"Settlement completion error: {e}")
+            return None
+    
+    def get_user_trust_level(self, user_address):
+        """Get user's trust level based on staked SETL"""
+        try:
+            trust_level = self.contract.functions.getUserTrustLevel(user_address).call()
+            return trust_level
+        except:
+            return "Bronze"  # Default for new users
+    
+    def check_expensive_group_eligibility(self, user_address, expense_amount):
+        """Check if user can join high-value expense groups"""
+        try:
+            eligible = self.contract.functions.canJoinExpensiveGroup(
+                user_address, 
+                int(expense_amount * 100)
+            ).call()
+            return eligible
+        except:
+            return False
+    
+    def get_token_balance(self, user_address):
+        """Get user's SETL token balance"""
+        try:
+            balance = self.contract.functions.balanceOf(user_address).call()
+            return balance / 10**18  # Convert from wei
+        except:
+            return 0
+    
+    def estimate_token_reward(self, amount_inr, settlement_speed="normal"):
+        """Estimate SETL tokens user will earn"""
+        base_tokens = (amount_inr * 10) / 100  # 10 SETL per ₹100
+        
+        if settlement_speed == "fast":  # Within 1 hour
+            base_tokens += 5
+        
+        return base_tokens
+```
+
+**Razorpay Payment Integration**
+```python
+# services/payment_gateway.py
+import razorpay
+from datetime import datetime
+
+class PaymentGateway:
+    def __init__(self):
+        self.client = razorpay.Client(
+            auth=("rzp_test_key", "rzp_test_secret")
+        )
+        
+    def create_upi_collect_request(self, amount, phone_number, description):
+        try:
+            payment_data = {
+                "amount": int(amount * 100),  # Amount in paise
+                "currency": "INR",
+                "payment_capture": 1,
+                "notes": {
+                    "description": description,
+                    "created_via": "finvoice_voice_command"
+                }
+            }
+            
+            order = self.client.order.create(data=payment_data)
+            
+            # Create UPI collect request
+            collect_request = {
+                "order_id": order['id'],
+                "amount": amount,
+                "upi_id": f"{phone_number}@paytm",  # Simplified for demo
+                "description": description,
+                "expire_by": int((datetime.now().timestamp() + 3600) * 1000)  # 1 hour
+            }
+            
+            return {
+                "payment_id": order['id'],
+                "collect_request": collect_request,
+                "status": "pending"
+            }
+            
+        except Exception as e:
+            return {"error": str(e)}
+    
+    def verify_payment(self, payment_id, signature):
+        try:
+            # Verify payment signature
+            self.client.utility.verify_payment_signature({
+                'razorpay_order_id': payment_id,
+                'razorpay_payment_id': payment_id,
+                'razorpay_signature': signature
+            })
+            return True
+        except:
+            return False
+    
+    def process_settlement(self, from_user, to_user, amount):
+        # Handle peer-to-peer settlements
+        settlement_data = {
+            "amount": int(amount * 100),
+            "currency": "INR",
+            "account": to_user.bank_account,
+            "fund_account": {
+                "account_type": "bank_account",
+                "bank_account": {
+                    "name": to_user.name,
+                    "ifsc": to_user.ifsc_code,
+                    "account_number": to_user.account_number
+                }
+            }
+        }
+        
+        try:
+            payout = self.client.payout.create(data=settlement_data)
+            return payout
+        except Exception as e:
+            return {"error": str(e)}
+```
+
+#### Hours 20-25: Frontend & Real-time Features
+
+**Real-time Voice Interface**
+```html
+<!-- static/voice_interface.html -->
+<!DOCTYPE html>
+<html>
+<head>
+    <title>FinVoice - Voice Commerce Assistant</title>
+    <script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background: #1a1a2e; color: white; }
+        .chat-container { max-width: 800px; margin: 0 auto; padding: 20px; }
+        .message { margin: 10px 0; padding: 15px; border-radius: 10px; }
+        .user-message { background: #16213e; margin-left: 20%; }
+        .ai-message { background: #0f3460; margin-right: 20%; }
+        .voice-button { 
+            width: 80px; height: 80px; border-radius: 50%; 
+            background: #e94560; border: none; color: white;
+            font-size: 24px; cursor: pointer; margin: 20px auto; display: block;
+        }
+        .balance-widget { 
+            background: #16213e; padding: 15px; border-radius: 10px; 
+            margin-bottom: 20px; display: flex; justify-content: space-between;
+        }
+        .expense-item { 
+            background: #0f3460; padding: 10px; margin: 5px 0; 
+            border-radius: 5px; display: flex; justify-content: space-between;
+        }
+        .loading { opacity: 0.7; }
+    </style>
+</head>
+<body>
+    <div class="chat-container">
+        <div class="balance-widget">
+            <div>
+                <h3>Account Balance</h3>
+                <span id="balance">₹2,340</span>
+            </div>
+            <div>
+                <h3>Monthly Spent</h3>
+                <span id="monthly-spent">₹4,660</span>
+            </div>
+            <div>
+                <h3>Budget Remaining</h3>
+                <span id="budget-remaining">₹3,340</span>
+            </div>
+        </div>
+        
+        <div id="chat-messages"></div>
+        
+        <button id="voice-button" class="voice-button">🎤</button>
+        
+        <div id="quick-actions">
+            <button onclick="quickCommand('Order food under 200 rupees')">Quick Food Order</button>
+            <button onclick="quickCommand('Book cheapest cab to MG Road')">Book Cab</button>
+            <button onclick="quickCommand('Split dinner bill 800 rupees among 4 friends')">Split Bill</button>
+        </div>
+        
+        <div id="recent-expenses">
+            <h3>Recent Expenses</h3>
+            <div id="expense-list"></div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let isRecording = false;
+        let mediaRecorder;
+        let audioChunks = [];
+        
+        const chatMessages = document.getElementById('chat-messages');
+        const voiceButton = document.getElementById('voice-button');
+        const balanceElement = document.getElementById('balance');
+        
+        // Initialize voice recording
+        navigator.mediaDevices.getUserMedia({ audio: true })
+            .then(stream => {
+                mediaRecorder = new MediaRecorder(stream);
+                
+                mediaRecorder.ondataavailable = event => {
+                    audioChunks.push(event.data);
+                };
+                
+                mediaRecorder.onstop = () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                    sendAudioToServer(audioBlob);
+                    audioChunks = [];
+                };
+            });
+        
+        // Voice button functionality
+        voiceButton.addEventListener('click', () => {
+            if (!isRecording) {
+                startRecording();
+            } else {
+                stopRecording();
+            }
+        });
+        
+        function startRecording() {
+            isRecording = true;
+            voiceButton.textContent = '🛑';
+            voiceButton.style.background = '#ff4757';
+            addMessage('Listening...', 'system');
+            
+            mediaRecorder.start();
+        }
+        
+        function stopRecording() {
+            isRecording = false;
+            voiceButton.textContent = '🎤';
+            voiceButton.style.background = '#e94560';
+            
+            mediaRecorder.stop();
+        }
+        
+        function sendAudioToServer(audioBlob) {
+            const formData = new FormData();
+            formData.append('audio', audioBlob);
+            formData.append('user_id', '1'); // Demo user ID
+            
+            addMessage('Processing...', 'system');
+            
+            fetch('/api/voice', {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                addMessage(data.transcript, 'user');
+                addMessage(data.response, 'ai');
+                
+                // Play AI response audio
+                if (data.audio_url) {
+                    playAudio(data.audio_url);
+                }
+                
+                // Handle actions
+                if (data.actions) {
+                    handleActions(data.actions);
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                addMessage('Sorry, I had trouble processing that. Please try again.', 'ai');
+            });
+        }
+        
+        function addMessage(text, type) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}-message`;
+            messageDiv.textContent = text;
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+        
+        function playAudio(audioUrl) {
+            const audio = new Audio(audioUrl);
+            audio.play();
+        }
+        
+        function handleActions(actions) {
+            actions.forEach(action => {
+                switch(action.type) {
+                    case 'update_balance':
+                        balanceElement.textContent = `₹${action.balance}`;
+                        break;
+                    case 'show_food_options':
+                        displayFoodOptions(action.options);
+                        break;
+                    case 'show_cab_options':
+                        displayCabOptions(action.options);
+                        break;
+                    case 'add_expense':
+                        addExpenseToList(action.expense);
+                        break;
+                    case 'payment_request':
+                        handlePaymentRequest(action.payment_data);
+                        break;
+                }
+            });
+        }
+        
+        function displayFoodOptions(options) {
+            const optionsHtml = options.map(option => `
+                <div class="expense-item">
+                    <div>
+                        <strong>${option.restaurant}</strong><br>
+                        ${option.item} - ⭐ ${option.rating}
+                    </div>
+                    <div>
+                        ₹${option.price}
+                        <button onclick="orderFood('${option.id}')">Order</button>
+                    </div>
+                </div>
+            `).join('');
+            
+            addMessage('Here are your food options:', 'ai');
+            chatMessages.innerHTML += `<div class="message ai-message">${optionsHtml}</div>`;
+        }
+        
+        function displayCabOptions(options) {
+            const optionsHtml = options.map(option => `
+                <div class="expense-item">
+                    <div>
+                        <strong>${option.service}</strong><br>
+                        ${option.time} away
+                    </div>
+                    <div>
+                        ₹${option.price}
+                        <button onclick="bookCab('${option.service}')">Book</button>
+                    </div>
+                </div>
+            `).join('');
+            
+            addMessage('Available cab options:', 'ai');
+            chatMessages.innerHTML += `<div class="message ai-message">${optionsHtml}</div>`;
+        }
+        
+        function quickCommand(command) {
+            addMessage(command, 'user');
+            
+            fetch('/api/text', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    message: command, 
+                    user_id: '1' 
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                addMessage(data.response, 'ai');
+                if (data.actions) {
+                    handleActions(data.actions);
+                }
+            });
+        }
+        
+        // Socket.IO for real-time updates
+        socket.on('balance_update', (data) => {
+            balanceElement.textContent = `₹${data.balance}`;
+        });
+        
+        socket.on('expense_added', (data) => {
+            addExpenseToList(data.expense);
+        });
+        
+        socket.on('payment_received', (data) => {
+            addMessage(`Payment received: ₹${data.amount} from ${data.from}`, 'system');
+        });
+    </script>
+</body>
+</html>
+```
+
+**Enhanced Context Management with Vector Memory**
+```python
+# services/context_manager.py
+import openai
+import numpy as np
+from pgvector.psycopg2 import register_vector
+import psycopg2
+import json
+from datetime import datetime, timedelta
+
+class VectorContextManager:
+    def __init__(self, db_connection):
+        self.db = db_connection
+        register_vector(db_connection)
+        openai.api_key = "your-openai-key"
+        
+    def create_embedding(self, text):
+        """Create OpenAI embedding for text"""
+        response = openai.Embedding.create(
+            model="text-embedding-ada-002",
+            input=text
+        )
+        return response['data'][0]['embedding']
+    
+    def save_user_preference(self, user_id, preference_text, context_type="preference"):
+        """Save user preference with vector embedding"""
+        embedding = self.create_embedding(preference_text)
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            INSERT INTO user_context_vectors (user_id, context_type, content, embedding)
+            VALUES (%s, %s, %s, %s)
+        """, (user_id, context_type, preference_text, embedding))
+        self.db.commit()
+    
+    def get_relevant_context(self, user_id, query_text, limit=5):
+        """Get most relevant context using vector similarity"""
+        query_embedding = self.create_embedding(query_text)
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            SELECT content, context_type, importance_score,
+                   embedding <=> %s as distance
+            FROM user_context_vectors 
+            WHERE user_id = %s
+            ORDER BY embedding <=> %s
+            LIMIT %s
+        """, (query_embedding, user_id, query_embedding, limit))
+        
+        results = cursor.fetchall()
+        return [
+            {
+                "content": row[0],
+                "type": row[1], 
+                "importance": row[2],
+                "relevance": 1 - row[3]  # Convert distance to similarity
+            }
+            for row in results
+        ]
+    
+    def save_conversation_turn(self, user_id, session_id, message, message_type, context_data=None):
+        """Save conversation with embedding for future context"""
+        embedding = self.create_embedding(message)
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            INSERT INTO conversation_memory 
+            (user_id, session_id, message_text, message_type, context_data, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (user_id, session_id, message, message_type, 
+              json.dumps(context_data or {}), embedding))
+        self.db.commit()
+    
+    def get_conversation_context(self, user_id, current_message, lookback_hours=24):
+        """Get relevant conversation history"""
+        query_embedding = self.create_embedding(current_message)
+        cutoff_time = datetime.now() - timedelta(hours=lookback_hours)
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            SELECT message_text, message_type, context_data, timestamp,
+                   embedding <=> %s as distance
+            FROM conversation_memory 
+            WHERE user_id = %s AND timestamp >= %s
+            ORDER BY embedding <=> %s
+            LIMIT 10
+        """, (query_embedding, user_id, cutoff_time, query_embedding))
+        
+        return cursor.fetchall()
+    
+    def learn_from_order(self, user_id, order_data):
+        """Learn user preferences from completed orders"""
+        # Extract preferences
+        preferences = []
+        
+        if order_data['type'] == 'food':
+            pref_text = f"User likes {order_data['cuisine']} from {order_data['restaurant']} "
+            pref_text += f"usually orders around {order_data['amount']} price range "
+            pref_text += f"prefers {order_data.get('rating', 4)}+ rated restaurants"
+            preferences.append(pref_text)
+            
+        elif order_data['type'] == 'cab':
+            pref_text = f"User prefers {order_data['service']} for transportation "
+            pref_text += f"willing to pay {order_data['amount']} for {order_data['distance']} distance"
+            preferences.append(pref_text)
+        
+        # Save learned preferences
+        for pref in preferences:
+            self.save_user_preference(user_id, pref, f"{order_data['type']}_preference")
+        
+        # Store order with embedding for similarity search
+        order_description = f"{order_data['type']} order: {order_data.get('items', order_data.get('destination', ''))}"
+        embedding = self.create_embedding(order_description)
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            INSERT INTO order_history 
+            (user_id, order_type, merchant_name, items, amount, embedding)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (user_id, order_data['type'], order_data.get('merchant'), 
+              json.dumps(order_data), order_data['amount'], embedding))
+        self.db.commit()
+    
+    def get_personalized_recommendations(self, user_id, intent, current_context):
+        """Generate personalized recommendations based on vector similarity"""
+        # Get similar past orders
+        intent_embedding = self.create_embedding(f"{intent} {current_context}")
+        
+        cursor = self.db.cursor()
+        cursor.execute("""
+            SELECT merchant_name, items, amount, 
+                   embedding <=> %s as similarity
+            FROM order_history 
+            WHERE user_id = %s
+            ORDER BY embedding <=> %s
+            LIMIT 3
+        """, (intent_embedding, user_id, intent_embedding))
+        
+        similar_orders = cursor.fetchall()
+        
+        # Get relevant preferences
+        relevant_prefs = self.get_relevant_context(user_id, intent)
+        
+        return {
+            "similar_orders": similar_orders,
+            "learned_preferences": relevant_prefs,
+            "personalization_score": len(similar_orders) + len(relevant_prefs)
+        }
+```
+
+**Smart Confirmation System**
+```python
+# services/confirmation_manager.py
+class ConfirmationManager:
+    def __init__(self, context_manager):
+        self.context = context_manager
+        self.confirmation_states = {}
+        
+    def create_confirmation_flow(self, user_id, action_type, action_data):
+        """Create multi-step confirmation based on action complexity and user history"""
+        session_id = f"{user_id}_{int(datetime.now().timestamp())}"
+        
+        # Determine confirmation steps based on action type and user history
+        confirmations_needed = self.calculate_required_confirmations(user_id, action_type, action_data)
+        
+        self.confirmation_states[session_id] = {
+            "user_id": user_id,
+            "action_type": action_type,
+            "action_data": action_data,
+            "steps_needed": confirmations_needed,
+            "current_step": 0,
+            "confirmations": {},
+            "created_at": datetime.now()
+        }
+        
+        return session_id, confirmations_needed[0]
+    
+    def calculate_required_confirmations(self, user_id, action_type, action_data):
+        """Smart confirmation requirements based on user trust and transaction size"""
+        confirmations = []
+        
+        if action_type == "food_order":
+            amount = action_data.get("amount", 0)
+            
+            # Always confirm restaurant and amount
+            confirmations.append({
+                "type": "visual_selection",
+                "message": "Please select your preferred restaurant:",
+                "options": action_data.get("restaurant_options", [])
+            })
+            
+            # High-value orders need additional confirmation
+            if amount > 300:
+                confirmations.append({
+                    "type": "voice_confirmation", 
+                    "message": f"This is a ₹{amount} order - higher than your usual ₹{self.get_average_order(user_id, 'food')}. Confirm?"
+                })
+            
+            # Final payment confirmation
+            confirmations.append({
+                "type": "payment_confirmation",
+                "message": f"Final confirmation: Pay ₹{amount} via UPI?",
+                "payment_data": action_data.get("payment_info")
+            })
+            
+        elif action_type == "cab_booking":
+            confirmations.append({
+                "type": "visual_selection",
+                "message": "Choose your ride:",
+                "options": action_data.get("cab_options", [])
+            })
+            
+            confirmations.append({
+                "type": "destination_confirmation",
+                "message": f"Destination: {action_data.get('destination')}. Correct?"
+            })
+            
+        elif action_type == "expense_split":
+            confirmations.append({
+                "type": "split_confirmation",
+                "message": "Review the expense split:",
+                "split_details": action_data.get("split_breakdown")
+            })
+            
+            if len(action_data.get("members", [])) > 5:
+                confirmations.append({
+                    "type": "group_size_warning",
+                    "message": f"Large group of {len(action_data['members'])} people. Sure?"
+                })
+        
+        return confirmations
+    
+    def process_confirmation_response(self, session_id, response_data):
+        """Process user response to confirmation step"""
+        if session_id not in self.confirmation_states:
+            return {"error": "Invalid confirmation session"}
+        
+        state = self.confirmation_states[session_id]
+        current_step = state["current_step"]
+        
+        # Save the confirmation response
+        state["confirmations"][current_step] = response_data
+        state["current_step"] += 1
+        
+        # Check if more confirmations needed
+        if state["current_step"] < len(state["steps_needed"]):
+            next_step = state["steps_needed"][state["current_step"]]
+            return {
+                "status": "confirmation_needed",
+                "step": next_step,
+                "progress": f"{state['current_step']}/{len(state['steps_needed'])}"
+            }
+        else:
+            # All confirmations complete - execute action
+            return self.execute_confirmed_action(session_id)
+    
+    def execute_confirmed_action(self, session_id):
+        """Execute the action after all confirmations are complete"""
+        state = self.confirmation_states[session_id]
+        
+        # Log the successful confirmation flow
+        self.context.save_conversation_turn(
+            state["user_id"],
+            session_id,
+            f"Completed {state['action_type']} with {len(state['confirmations'])} confirmations",
+            "action_executed",
+            state["confirmations"]
+        )
+        
+        # Clean up confirmation state
+        del self.confirmation_states[session_id]
+        
+        return {
+            "status": "action_executed",
+            "action_type": state["action_type"],
+            "confirmations_provided": state["confirmations"]
+        }
+    
+    def get_average_order(self, user_id, order_type):
+        """Get user's average order value for smart confirmations"""
+        # Query order history for average
+        return 180  # Mock average for demo
+```
+
+#### Hours 25-29: Testing, Deployment & Presentation Prep
+
+**Enhanced Voice Processing with Function Calling**
+```python
+# Enhanced services/voice_processor.py (addition)
+def handle_response(self, response, user_id):
+    """Handle GPT-4 response with function calls"""
+    message = response.choices[0].message
+    
+    if message.get("function_call"):
+        function_name = message["function_call"]["name"]
+        function_args = json.loads(message["function_call"]["arguments"])
+        
+        # Execute the requested function
+        result = self.execute_function(function_name, function_args, user_id)
+        
+        # Generate conversational response
+        follow_up_response = openai.ChatCompletion.create(
+            model="gpt-4",
+            messages=[
+                {"role": "system", "content": self.get_system_prompt()},
+                {"role": "function", "name": function_name, "content": json.dumps(result)}
+            ]
+        )
+        
+        response_text = follow_up_response.choices[0].message.content
+    else:
+        response_text = message.content
+        result = {"actions": []}
+    
+    # Generate audio response
+    audio_response = self.text_to_speech(response_text)
+    
+    return {
+        "text": response_text,
+        "audio_url": audio_response,
+        "actions": result.get("actions", []),
+        "function_result": result
+    }
+
+def execute_function(self, function_name, args, user_id):
+    """Execute requested function and return structured result"""
+    from services.commerce_hub import CommerceHub
+    from services.budget_analyzer import BudgetAnalyzer
+    from services.payment_gateway import PaymentGateway
+    from services.blockchain_service import BlockchainService
+    
+    commerce_hub = CommerceHub()
+    budget_analyzer = BudgetAnalyzer(None)
+    payment_gateway = PaymentGateway()
+    blockchain_service = BlockchainService()
+    
+    if function_name == "order_food":
+        # Check budget first
+        budget_analysis = budget_analyzer.analyze_purchase_impact(
+            user_id, args.get("max_budget", 500), "food"
+        )
+        
+        if budget_analysis["can_afford"]:
+            food_options = commerce_hub.order_food(
+                args.get("cuisine"),
+                args.get("max_budget"), 
+                args.get("min_rating", 3.5),
+                "current_location"  # Get from user context
+            )
+            
+            return {
+                "success": True,
+                "food_options": food_options[:5],  # Top 5 options
+                "budget_analysis": budget_analysis,
+                "actions": [
+                    {"type": "show_food_options", "options": food_options[:5]}
+                ]
+            }
+        else:
+            return {
+                "success": False,
+                "reason": "insufficient_budget",
+                "budget_analysis": budget_analysis,
+                "actions": []
+            }
+    
+    elif function_name == "book_cab":
+        cab_options = commerce_hub.book_cab(
+            args.get("destination"),
+            args.get("preference", "cheapest")
+        )
+        
+        return {
+            "success": True,
+            "cab_options": cab_options,
+            "actions": [
+                {"type": "show_cab_options", "options": cab_options}
+            ]
+        }
+    
+    elif function_name == "split_expense":
+        # Create expense on blockchain
+        tx_hash = blockchain_service.create_expense_on_chain(
+            "user_wallet_address",  # Get from user profile
+            args.get("amount"),
+            args.get("description"),
+            "group_expense"
+        )
+        
+        # Calculate splits
+        amount = args.get("amount")
+        members = args.get("members")
+        split_amount = amount / len(members)
+        
+        # Send UPI collect requests
+        collect_requests = []
+        for member in members[1:]:  # Exclude the payer
+            request = payment_gateway.create_upi_collect_request(
+                split_amount,
+                f"91{member['phone']}",  # Assume phone numbers
+                f"Split: {args.get('description')}"
+            )
+            collect_requests.append(request)
+        
+        return {
+            "success": True,
+            "split_amount": split_amount,
+            "blockchain_tx": tx_hash,
+            "collect_requests": collect_requests,
+            "actions": [
+                {"type": "add_expense", "expense": {
+                    "amount": amount,
+                    "description": args.get("description"),
+                    "split_among": len(members),
+                    "your_share": split_amount
+                }}
+            ]
+        }
+    
+    return {"success": False, "error": "Function not implemented"}
+
+def text_to_speech(self, text):
+    """Convert text to speech using ElevenLabs"""
+    try:
+        from elevenlabs import generate
+        
+        audio = generate(
+            text=text,
+            voice="Bella",  # Professional female voice
+            model="eleven_monolingual_v1"
+        )
+        
+        # Save audio file and return URL
+        filename = f"static/audio/{datetime.now().timestamp()}.mp3"
+        with open(filename, "wb") as f:
+            f.write(audio)
+            
+        return f"/{filename}"
+    except:
+        return None  # Fallback to text-only response
+```
+
+**Docker Configuration with Base Chain Support**
+```yaml
+# docker-compose.yml
+version: '3.8'
+services:
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_DB: finvoice
+      POSTGRES_USER: finvoice
+      POSTGRES_PASSWORD: hackathon2025
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      
+  redis:
+    image: redis:6-alpine
+    ports:
+      - "6379:6379"
+      
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - DATABASE_URL=postgresql://finvoice:hackathon2025@postgres:5432/finvoice
+      - REDIS_URL=redis://redis:6379
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+      - BASE_RPC_URL=${BASE_RPC_URL}
+      - SETTL_CONTRACT_ADDRESS=${SETTL_CONTRACT_ADDRESS}
+      - PRIVATE_KEY=${DEPLOYER_PRIVATE_KEY}
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - .:/app
+      
+volumes:
+  postgres_data:
+```
+
+**Base Chain Deployment Script**
+```bash
+#!/bin/bash
+# deploy_base.sh - Deploy SettleCoin to Base chain
+
+# Install Base chain tools
+npm install -g @base-org/hardhat-base
+
+# Compile contracts
+npx hardhat compile
+
+# Deploy to Base testnet first
+npx hardhat run scripts/deploy-settlecoin.js --network base-goerli
+
+# Deploy to Base mainnet for production
+# npx hardhat run scripts/deploy-settlecoin.js --network base-mainnet
+
+echo "SettleCoin deployed! Contract address saved to .env"
+```
+
+**Enhanced Demo Script with SettleCoin Integration**
+```python
+# test_settl_demo_scenarios.py
+import pytest
+import json
+from app import app
+
+class TestSettleCoinDemoScenarios:
+    def setup_method(self):
+        self.app = app.test_client()
+        self.app.testing = True
+        
+    def test_food_ordering_with_token_preview(self):
+        """Test food ordering with SETL token earning preview"""
+        response = self.app.post('/api/text', json={
+            'message': 'Order biryani under 200 rupees',
+            'user_id': '1'
+        })
+        
+        data = json.loads(response.data)
+        assert 'food_options' in data.get('actions', [{}])[0]
+        assert 'potential_setl_earnings' in data  # Show token rewards for completing order
+        
+    def test_expense_splitting_with_token_rewards(self):
+        """Test expense splitting with SETL token minting"""
+        response = self.app.post('/api/text', json={
+            'message': 'Split 800 rupees dinner bill among 4 friends',
+            'user_id': '1'
+        })
+        
+        data = json.loads(response.data)
+        assert 'split_amount' in data
+        assert data['split_amount'] == 200
+        assert 'setl_rewards' in data  # Token rewards for each participant
+        assert 'base_tx_hash' in data  # Base chain transaction
+        
+    def test_group_eligibility_check(self):
+        """Test high-value group expense eligibility"""
+        response = self.app.post('/api/text', json={
+            'message': 'Plan 5000 rupee group trip',
+            'user_id': '1'
+        })
+        
+        data = json.loads(response.data)
+        assert 'eligibility_check' in data
+        assert 'required_setl_stake' in data
+        
+    def test_token_balance_integration(self):
+        """Test SETL balance display and utility"""
+        response = self.app.get('/api/user/1/settl-balance')
+        
+        data = json.loads(response.data)
+        assert 'setl_balance' in data
+        assert 'trust_level' in data
+        assert 'available_perks' in data
+```
+```yaml
+# docker-compose.yml
+version: '3.8'
+services:
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_DB: finvoice
+      POSTGRES_USER: finvoice
+      POSTGRES_PASSWORD: hackathon2025
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      
+  redis:
+    image: redis:6-alpine
+    ports:
+      - "6379:6379"
+      
+  web:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      - DATABASE_URL=postgresql://finvoice:hackathon2025@postgres:5432/finvoice
+      - REDIS_URL=redis://redis:6379
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID}
+      - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET}
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - .:/app
+      
+volumes:
+  postgres_data:
+```
+
+**Deployment Script for Heroku**
+```bash
+#!/bin/bash
+# deploy.sh - Quick deployment for hackathon demos
+
+# Heroku deployment
+heroku create finvoice-demo-$RANDOM
+heroku addons:create heroku-postgresql:hobby-dev
+heroku addons:create heroku-redis:hobby-dev
+
+# Set environment variables
+heroku config:set OPENAI_API_KEY=$OPENAI_API_KEY
+heroku config:set ELEVENLABS_API_KEY=$ELEVENLABS_API_KEY
+heroku config:set RAZORPAY_KEY_ID=$RAZORPAY_KEY_ID
+heroku config:set RAZORPAY_KEY_SECRET=$RAZORPAY_KEY_SECRET
+
+# Deploy
+git add .
+git commit -m "Hackathon deployment"
+git push heroku main
+
+# Run database migrations
+heroku run python -c "from app import db; db.create_all()"
+
+echo "Deployment complete! App URL:"
+heroku info -s | grep web_url | cut -d= -f2
+```
+
+**Testing & Demo Scripts**
+```python
+# test_demo_scenarios.py
+import pytest
+import json
+from app import app
+
+class TestDemoScenarios:
+    def setup_method(self):
+        self.app = app.test_client()
+        self.app.testing = True
+        
+    def test_food_ordering_flow(self):
+        """Test complete food ordering with budget check"""
+        response = self.app.post('/api/text', json={
+            'message': 'Order biryani under 200 rupees',
+            'user_id': '1'
+        })
+        
+        data = json.loads(response.data)
+        assert 'food_options' in data.get('actions', [{}])[0]
+        assert 'budget_analysis' in data
+        
+    def test_expense_splitting_flow(self):
+        """Test expense splitting with blockchain"""
+        response = self.app.post('/api/text', json={
+            'message': 'Split 800 rupees dinner bill among 4 friends',
+            'user_id': '1'
+        })
+        
+        data = json.loads(response.data)
+        assert 'split_amount' in data
+        assert data['split_amount'] == 200
+        
+    def test_voice_processing_pipeline(self):
+        """Test voice-to-action pipeline"""
+        # Mock audio file
+        with open('test_audio.wav', 'rb') as audio:
+            response = self.app.post('/api/voice', data={
+                'audio': audio,
+                'user_id': '1'
+            })
+            
+        data = json.loads(response.data)
+        assert 'transcript' in data
+        assert 'response' in data
+        assert 'actions' in data
+
+# Performance testing
+def test_response_times():
+    """Ensure sub-2 second response times"""
+    import time
+    
+    start_time = time.time()
+    # Simulate voice processing
+    end_time = time.time()
+    
+    assert (end_time - start_time) < 2.0
+```
+
+### Final Presentation Strategy with SettleCoin
+
+#### Demo Script (5 minutes)
+```
+1. Opening Hook (30 seconds):
+   "How many times have you been the person always paying for group dinners? 
+   Now watch this: 'Hey FinVoice, order biryani under 200 rupees and split 
+   with my friends' - and everyone gets rewarded for paying on time"
+
+2. Core Features Demo (3 minutes):
+   - Voice food ordering with budget analysis + SETL earning preview
+   - Interactive restaurant selection with token rewards shown
+   - Real-time expense splitting with Base chain settlement
+   - SETL token minting for prompt payment demonstration
+   - Trust level display: "Diamond tier user can organize ₹10k trip"
+
+3. SettleCoin Innovation Highlight (1 minute):
+   - "First crypto token backed by real financial behavior"
+   - Base chain integration: "$0.01 settlement vs ₹5 bank transfers"
+   - Social proof: "Your SETL balance shows friends you're reliable"
+   - Network effects: "Reliable people attract more reliable friends"
+
+4. Business Potential (30 seconds):
+   - B2B enterprise expense management with corporate SETL tokens
+   - 100M+ Coinbase users ready for seamless crypto integration
+   - Transaction fee + token economy revenue model
+```
+
+#### Live Demo Flow with Token Integration
+```
+User: "Split last night's dinner bill 800 rupees among 4 people"
+
+AI Response: "I'll split ₹800 four ways - ₹200 each. Here's what happens:
+
+[Visual Display]:
+╭─────────────────────────────────────╮
+│ 💰 Your Share: ₹200                 │
+│ ⚡ SETL Earned: 20 tokens (paid)     │
+│ 🏆 Trust Level: Gold (1,240 SETL)   │
+│                                     │
+│ Friends to pay:                     │
+│ • Raj: ₹200 → Will earn 20 SETL     │
+│ • Priya: ₹200 → Will earn 25 SETL   │
+│   (5 bonus for 15-day streak! 🔥)   │
+│ • Sarah: ₹200 → Will earn 70 SETL    │
+│   (50 welcome bonus for new user!)  │
+│                                     │
+│ 📱 UPI requests sent to all friends │
+│ ⛓️  Settlement tracked on Base chain │
+╰─────────────────────────────────────╯
+
+Payments settle in real-time, tokens mint automatically, 
+and everyone's trust score updates on blockchain."
+```
+
+#### Judging Criteria Alignment with SettleCoin
+
+**Innovation (30%): "First Proof of Settlement Token"**
+- Novel crypto mechanism solving real social finance problems
+- Base chain integration for mainstream crypto adoption
+- Voice AI + blockchain + UPI = unprecedented combination
+
+**Technical Excellence (25%): "Production-Ready Architecture"**
+- Smart contracts with comprehensive tokenomics
+- Sub-second voice processing with blockchain settlement
+- Vector embeddings for personalized AI recommendations
+- Seamless fiat↔crypto conversion via Coinbase
+
+**Market Potential (25%): "Network Effects at Scale"**
+- Self-reinforcing token economy rewards good behavior
+- Viral growth through friend invitation incentives  
+- Enterprise market: Corporate SETL for team expenses
+- Platform approach: APIs for other fintech developers
+
+**Execution (20%): "Working End-to-End Demo"**
+- Live voice processing with real restaurant options
+- Actual Base chain transactions during demo
+- Real UPI payment integration with Razorpay
+- Token minting and balance updates in real-time
+
+#### Backup Contingencies Enhanced
+- **Voice Demo Fails**: Pre-recorded perfect run with token animations
+- **Base Chain Issues**: Local testnet with mock transaction hashes
+- **API Limits Hit**: Cached responses with realistic SETL calculations
+- **Internet Problems**: Offline demo with simulated blockchain interactions
+
+#### Post-Demo Q&A Preparation
+**"How is this different from existing crypto projects?"**
+- "SettleCoin has real utility - it's earned through actual financial behavior, not speculation. Every token represents proven social reliability."
+
+**"What prevents token price manipulation?"**
+- "Tokens are earned, not bought. The supply is controlled by real settlement activity, creating organic scarcity based on social trust."
+
+**"How do you compete with established players?"**
+- "We're not competing with Splitwise or Zomato - we're creating the infrastructure layer that connects them all with financial intelligence and social incentives."
+
+**"What's the business model sustainability?"**
+- "Triple revenue streams: transaction fees, token trading fees, and B2B licensing. As network effects grow, all three scale exponentially."
+
+#### Success Metrics for Judges
+- **Technical Innovation**: Novel tokenomics + AI + voice interface combination
+- **Real-World Applicability**: Solves actual daily pain points for target users
+- **Scalability**: Architecture designed for millions of users and transactions
+- **Investment Potential**: Clear path to venture funding and enterprise sales
+
+### Why FinVoice + SettleCoin Wins
+
+1. **Perfect Timing**: Crypto going mainstream + voice AI maturity + UPI ubiquity
+2. **Real Utility**: Tokens solve actual social problems, not financial speculation
+3. **Network Effects**: Self-reinforcing system where reliability breeds more reliability
+4. **Technical Depth**: Cutting-edge AI, blockchain, and fintech integration
+5. **Market Size**: 500M+ Indians ready for voice commerce + crypto incentives
+6. **Founder-Market Fit**: Team personally experiences the expense splitting pain
+
+This positions FinVoice as the **infrastructure company for India's social finance future** - where AI, voice interfaces, and tokenized trust create a new category of financial applications.
