@@ -15,7 +15,10 @@ import openai
 from .universal_commerce import get_commerce_service, CommerceRequest
 from .deep_link_handler import get_deep_link_handler
 from .setl_blockchain_integration import get_setl_service
-from models.database import get_db_manager
+try:
+    from models.database import get_db_manager
+except ImportError:
+    get_db_manager = None
 
 logger = logging.getLogger(__name__)
 
