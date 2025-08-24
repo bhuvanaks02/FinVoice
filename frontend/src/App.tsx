@@ -8,6 +8,7 @@ import OrdersTab from './components/OrdersTab';
 import GroupsTab from './components/GroupsTab';
 import BudgetTab from './components/BudgetTab';
 import FriendsTab from './components/FriendsTab';
+import AnalyticsTab from './components/AnalyticsTab';
 
 interface User {
   user_id: string;
@@ -159,7 +160,8 @@ function App() {
           { id: 'orders', label: 'Orders', icon: '📦' },
           { id: 'groups', label: 'Groups', icon: '👥' },
           { id: 'friends', label: 'Friends', icon: '👤' },
-          { id: 'budget', label: 'Budget', icon: '💰' }
+          { id: 'budget', label: 'Budget', icon: '💰' },
+          { id: 'analytics', label: 'Analytics', icon: '📊' }
         ].map(tab => (
           <button
             key={tab.id}
@@ -185,6 +187,7 @@ function App() {
         {currentTab === 'groups' && <GroupsTab user={user} />}
         {currentTab === 'friends' && <FriendsTab user={user} />}
         {currentTab === 'budget' && <BudgetTab user={user} />}
+        {currentTab === 'analytics' && <AnalyticsTab user={user} />}
       </main>
     </div>
   );

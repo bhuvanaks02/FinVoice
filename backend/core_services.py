@@ -27,8 +27,8 @@ class FunctionalTrustLayer:
             cursor.execute("""
                 SELECT 
                     CASE 
-                        WHEN f.requester_id = %s THEN u.user_id
-                        ELSE ur.user_id
+                        WHEN f.requester_id = %s THEN u.id
+                        ELSE ur.id
                     END as friend_id,
                     CASE 
                         WHEN f.requester_id = %s THEN u.username
@@ -44,8 +44,8 @@ class FunctionalTrustLayer:
                     END as full_name,
                     f.created_at
                 FROM friendships f
-                LEFT JOIN users u ON f.addressee_id = u.user_id
-                LEFT JOIN users ur ON f.requester_id = ur.user_id
+                LEFT JOIN users u ON f.addressee_id::uuid = u.id
+                LEFT JOIN users ur ON f.requester_id::uuid = ur.id
                 WHERE (f.requester_id = %s OR f.addressee_id = %s) 
                 AND f.status = 'accepted'
                 ORDER BY f.created_at DESC
@@ -88,13 +88,14 @@ class FunctionalTrustLayer:
             
             # Get groups where user is a member
             cursor.execute("""
-                SELECT g.*, gm.role, gm.joined_at,
+                SELECT g.group_id as id, g.name, g.description, g.created_by as creator_id, 
+                       g.created_at, g.updated_at, gm.role, gm.joined_at,
                        COUNT(DISTINCT gm2.user_id) as member_count
                 FROM groups g
-                JOIN group_members gm ON g.group_id = gm.group_id
-                LEFT JOIN group_members gm2 ON g.group_id = gm2.group_id
+                JOIN group_members gm ON g.group_id = gm.group_id::text
+                LEFT JOIN group_members gm2 ON g.group_id = gm2.group_id::text
                 WHERE gm.user_id = %s
-                GROUP BY g.id, g.group_id, g.name, g.description, g.created_by, g.created_at, g.updated_at, gm.role, gm.joined_at
+                GROUP BY g.group_id, g.name, g.description, g.created_by, g.created_at, g.updated_at, gm.role, gm.joined_at
                 ORDER BY gm.joined_at DESC
             """, (user_id,))
             
@@ -102,23 +103,22 @@ class FunctionalTrustLayer:
             
             groups = []
             for group in groups_data:
-                # Get group members
+                # Get group members  
                 cursor.execute("""
                     SELECT u.username, u.email, gm.role
                     FROM group_members gm
-                    JOIN users u ON gm.user_id = u.user_id
+                    JOIN users u ON gm.user_id::uuid = u.id
                     WHERE gm.group_id = %s
-                """, (group['group_id'],))
+                """, (group['id'],))
                 
                 members_data = cursor.fetchall()
                 members = [m['username'] for m in members_data]
                 
-                # Calculate mock balance and expenses
-                balance = 0  # TODO: Implement actual expense calculation
-                total_expenses = 0  # TODO: Implement actual expense calculation
+                # Calculate real balance and expenses for this user in this group
+                balance, total_expenses = self._calculate_user_balance_in_group(user_id, group['id'])
                 
                 groups.append({
-                    'id': group['group_id'],
+                    'id': group['id'],
                     'name': group['name'],
                     'members': members,
                     'balance': balance,
@@ -140,6 +140,64 @@ class FunctionalTrustLayer:
         except Exception as e:
             print(f"Error getting groups: {e}")
             return {'groups': [], 'total_groups': 0}
+    
+    def _calculate_user_balance_in_group(self, user_id: str, group_id: str):
+        """Calculate user's balance and total expenses in a specific group"""
+        try:
+            conn = self.get_db_connection()
+            if not conn:
+                return 0.0, 0.0
+            
+            cursor = conn.cursor()
+            
+            # Get all expenses for this group and calculate balance
+            cursor.execute("""
+                SELECT e.amount, e.split_data, e.user_id as payer_id
+                FROM expenses e
+                WHERE e.group_id = %s
+            """, (group_id,))
+            
+            expense_data = cursor.fetchall()
+            
+            total_expenses = 0.0
+            balance = 0.0
+            
+            for expense in expense_data:
+                if not expense['amount'] or not expense['split_data']:
+                    continue
+                    
+                amount = float(expense['amount'])
+                total_expenses += amount
+                
+                # Parse split data
+                import json
+                try:
+                    split_data = json.loads(expense['split_data']) if expense['split_data'] else {}
+                except:
+                    split_data = {}
+                
+                payer_id = expense['payer_id']
+                user_share = split_data.get(user_id, 0)
+                
+                if payer_id == user_id:
+                    # User paid for this expense
+                    # They are owed the amount others should pay
+                    others_total = sum(share for uid, share in split_data.items() if uid != user_id)
+                    balance += others_total
+                else:
+                    # Someone else paid, user owes their share
+                    balance -= float(user_share)
+            
+            cursor.close()
+            conn.close()
+            
+            return balance, total_expenses
+            
+        except Exception as e:
+            print(f"Error calculating balance for user {user_id} in group {group_id}: {e}")
+            import traceback
+            traceback.print_exc()
+            return 0.0, 0.0
 
 class FunctionalOrderTracking:
     """Simple functional order tracking service"""

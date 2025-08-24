@@ -9,6 +9,16 @@ interface Friend {
   mutual_groups?: number;
 }
 
+interface FriendRequest {
+  id: number;
+  requester_id: string;
+  requester_username: string;
+  requester_email: string;
+  requester_full_name: string;
+  status: string;
+  created_at: string;
+}
+
 interface FriendsTabProps {
   user: any;
 }
@@ -16,6 +26,7 @@ interface FriendsTabProps {
 const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
   const [friends, setFriends] = useState<Friend[]>([]);
   const [searchResults, setSearchResults] = useState<Friend[]>([]);
+  const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [currentView, setCurrentView] = useState<'friends' | 'search' | 'requests'>('friends');
   const [loading, setLoading] = useState(false);
@@ -23,6 +34,8 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
   useEffect(() => {
     if (currentView === 'friends') {
       fetchFriends();
+    } else if (currentView === 'requests') {
+      fetchFriendRequests();
     }
   }, [currentView]);
 
@@ -78,6 +91,75 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
       console.error('Failed to search users:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchFriendRequests = async () => {
+    setLoading(true);
+    try {
+      const response = await fetch('/api/friends/requests', {
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+        }
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setFriendRequests(data.requests || []);
+      } else {
+        console.error('Failed to fetch friend requests:', data.error);
+        setFriendRequests([]);
+      }
+    } catch (error) {
+      console.error('Failed to fetch friend requests:', error);
+      setFriendRequests([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const acceptFriendRequest = async (requestId: number) => {
+    try {
+      const response = await fetch(`/api/friends/request/${requestId}/accept`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+        }
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        // Remove the request from the list and refresh friends
+        setFriendRequests(prev => prev.filter(req => req.id !== requestId));
+        fetchFriends(); // Refresh friends list
+      }
+    } catch (error) {
+      console.error('Failed to accept friend request:', error);
+    }
+  };
+
+  const rejectFriendRequest = async (requestId: number) => {
+    try {
+      const response = await fetch(`/api/friends/request/${requestId}/reject`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+        }
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        // Remove the request from the list
+        setFriendRequests(prev => prev.filter(req => req.id !== requestId));
+      }
+    } catch (error) {
+      console.error('Failed to reject friend request:', error);
     }
   };
 
@@ -273,6 +355,82 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
     </div>
   );
 
+  const renderFriendRequests = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+      {friendRequests.map((request) => (
+        <div
+          key={request.id}
+          style={{
+            backgroundColor: '#1a1a1a',
+            border: '1px solid #333',
+            borderRadius: '8px',
+            padding: '20px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+            <div style={{
+              width: '50px',
+              height: '50px',
+              borderRadius: '50%',
+              backgroundColor: '#ff9800',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '20px'
+            }}>
+              👤
+            </div>
+            <div>
+              <h3 style={{ color: '#fff', margin: '0 0 5px 0' }}>
+                {request.requester_full_name || request.requester_username}
+              </h3>
+              <div style={{ color: '#888', fontSize: '14px' }}>
+                @{request.requester_username} • {request.requester_email}
+              </div>
+              <div style={{ color: '#ff9800', fontSize: '12px', marginTop: '5px' }}>
+                Sent {new Date(request.created_at).toLocaleDateString()}
+              </div>
+            </div>
+          </div>
+          
+          <div style={{ display: 'flex', gap: '10px' }}>
+            <button
+              onClick={() => acceptFriendRequest(request.id)}
+              style={{
+                backgroundColor: '#4caf50',
+                color: '#fff',
+                border: 'none',
+                padding: '8px 16px',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontSize: '12px'
+              }}
+            >
+              Accept
+            </button>
+            <button
+              onClick={() => rejectFriendRequest(request.id)}
+              style={{
+                backgroundColor: '#f44336',
+                color: '#fff',
+                border: 'none',
+                padding: '8px 16px',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontSize: '12px'
+              }}
+            >
+              Reject
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div style={{ padding: '20px' }}>
       {/* Header */}
@@ -384,7 +542,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
             cursor: 'pointer'
           }}
         >
-          📬 Requests
+          📬 Requests ({friendRequests.length})
         </button>
       </div>
 
@@ -425,16 +583,17 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
         <>
           {currentView === 'friends' && renderFriendsList()}
           {currentView === 'search' && renderSearchResults()}
-          {currentView === 'requests' && (
+          {currentView === 'requests' && friendRequests.length === 0 && (
             <div style={{
               textAlign: 'center',
               padding: '40px',
               color: '#888'
             }}>
               <div style={{ fontSize: '48px', marginBottom: '10px' }}>📬</div>
-              <div>Friend requests will appear here</div>
+              <div>No friend requests</div>
             </div>
           )}
+          {currentView === 'requests' && friendRequests.length > 0 && renderFriendRequests()}
         </>
       )}
     </div>

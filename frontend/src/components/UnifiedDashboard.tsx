@@ -91,15 +91,55 @@ const UnifiedDashboard: React.FC = () => {
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/dashboard/unified', {
+      
+      // Fetch dashboard summary
+      const summaryResponse = await fetch('/api/dashboard/summary', {
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
         }
       });
       
-      if (response.ok) {
-        const data = await response.json();
-        setDashboardData(data);
+      // Fetch orders
+      const ordersResponse = await fetch('/api/orders/live', {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+        }
+      });
+      
+      if (summaryResponse.ok && ordersResponse.ok) {
+        const summaryData = await summaryResponse.json();
+        const ordersData = await ordersResponse.json();
+        
+        // Transform data to match component interface
+        const transformedData = {
+          orders: ordersData.orders || [],
+          rides: [], // Will be populated later
+          shopping: [], // Will be populated later
+          expenses: summaryData.summary?.balances?.by_group ? 
+            Object.entries(summaryData.summary.balances.by_group).map(([groupId, groupData]: [string, any]) => ({
+              id: groupId,
+              description: groupData.name,
+              total_amount: groupData.recent_expenses?.reduce((sum: number, exp: any) => sum + exp.amount, 0) || 0,
+              your_share: groupData.recent_expenses?.reduce((sum: number, exp: any) => sum + (exp.my_share || 0), 0) || 0,
+              settlement_status: groupData.balance === 0 ? 'completed' : 'pending',
+              balance_owed: Math.max(0, -groupData.balance),
+              balance_credit: Math.max(0, groupData.balance),
+              member_count: 1, // Default, should be updated with real data
+              created_at: 'Recently'
+            })) : [],
+          balance: {
+            total: summaryData.summary?.balances?.net_balance || 0,
+            setl_tokens: 0, // Will be updated when SETL integration is complete
+            trust_level: 'Standard'
+          },
+          notifications: [],
+          monthly_spending: summaryData.summary?.budget?.categories?.reduce((acc: any, cat: any) => {
+            acc[cat.name] = cat.spent;
+            return acc;
+          }, {}) || {}
+        };
+        
+        setDashboardData(transformedData);
       }
     } catch (error) {
       console.error('Failed to fetch dashboard data:', error);

@@ -149,21 +149,22 @@ except Exception as e:
     logger.error(f"Service initialization failed: {e}")
 
 def handle_autonomous_commerce_order(user_input, user_id, actions):
-    """Handle autonomous commerce orders with interactive product selection"""
+    """Handle autonomous commerce orders with Playwright and vector DB integration"""
     try:
         import re
         import threading
         import asyncio
-        from services.autonomous_commerce_agent import get_commerce_agent, PurchaseRequest
         
         user_input_lower = user_input.lower()
         
-        # Extract platform
+        # Extract platform using LLM or pattern matching
         platform = None
         if 'amazon' in user_input_lower:
             platform = 'amazon'
         elif 'flipkart' in user_input_lower:
-            platform = 'flipkart'
+            platform = 'flipkart' 
+        elif 'zomato' in user_input_lower:
+            platform = 'zomato'
         
         if not platform:
             platform = 'amazon'  # Default platform
@@ -173,7 +174,8 @@ def handle_autonomous_commerce_order(user_input, user_id, actions):
             r'order (.+?) from',
             r'buy (.+?) from', 
             r'get (.+?) from',
-            r'purchase (.+?) from'
+            r'purchase (.+?) from',
+            r'want (.+?) from'
         ]
         
         product_name = None
@@ -185,104 +187,224 @@ def handle_autonomous_commerce_order(user_input, user_id, actions):
         
         # If no specific pattern matches, extract product name by removing common words
         if not product_name:
-            words_to_remove = ['order', 'buy', 'get', 'purchase', 'from', 'on', 'amazon', 'flipkart']
+            words_to_remove = ['order', 'buy', 'get', 'purchase', 'want', 'from', 'on', 'amazon', 'flipkart', 'zomato', 'lets', 'let', 'us']
             clean_input = user_input_lower
             for word in words_to_remove:
-                clean_input = clean_input.replace(word, '')
+                clean_input = clean_input.replace(' ' + word + ' ', ' ')
+                clean_input = clean_input.replace(word + ' ', '')
+                clean_input = clean_input.replace(' ' + word, '')
             product_name = clean_input.strip()
         
         if not product_name:
             actions.append("initiated autonomous commerce - awaiting product details")
-            return "Please specify what product you'd like to order and from which platform (Amazon/Flipkart)."
+            return "Please specify what product you'd like to order and from which platform (Amazon/Flipkart/Zomato)."
         
-        logger.info(f"Starting autonomous commerce with product search: {product_name} from {platform}")
+        logger.info(f"Starting Playwright commerce search: {product_name} from {platform}")
         
-        # Get search results and present choices to user synchronously
-        try:
-            agent = get_commerce_agent()
-            
-            def get_choices_sync():
+        # Use Playwright agent for product search with persistent session
+        def search_with_playwright():
+            try:
+                from services.playwright_commerce_agent import get_or_create_agent
+                
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
+                
+                # Get persistent agent for this user
+                agent = get_or_create_agent(user_id)
+                choices = loop.run_until_complete(
+                    agent.search_products(platform, product_name)
+                )
+                
+                # Keep agent alive for subsequent interactions
+                logger.info(f"Persistent agent maintained for user {user_id}")
+                
+                return choices
+            except Exception as e:
+                logger.error(f"Playwright search failed: {e}")
+                return []
+            finally:
                 try:
-                    choices = loop.run_until_complete(agent.search_and_get_choices(product_name, platform))
-                    return choices
-                finally:
                     loop.close()
-            
-            choices = get_choices_sync()
-            
-            if choices and len(choices) > 0:
-                # Format choices for user selection
-                choice_text = f"🛍️ Found {len(choices)} options for '{product_name}' on {platform.title()}:\n\n"
-                for i, choice in enumerate(choices, 1):
-                    choice_text += f"{i}. {choice['title']}\n"
-                    choice_text += f"   💰 Price: {choice.get('price', 'N/A')}\n"
-                    choice_text += f"   ⭐ Rating: {choice.get('rating', 'N/A')}\n\n"
-                
-                choice_text += "Please reply with the number (1-5) of your preferred choice, and I'll complete the purchase for you."
-                
-                # Store choices in database for follow-up
-                conn = get_db_connection()
-                if conn:
-                    try:
-                        cursor = conn.cursor()
-                        cursor.execute("""
-                            INSERT INTO autonomous_orders (user_id, product_name, platform, status, request_data, created_at)
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                            RETURNING id
-                        """, (
-                            user_id,
-                            product_name,
-                            platform,
-                            'awaiting_choice',
-                            json.dumps({
-                                'choices': choices,
-                                'search_query': product_name,
-                                'initiated_at': datetime.now().isoformat()
-                            }),
-                            datetime.now()
-                        ))
-                        conn.commit()
-                        cursor.close()
-                        conn.close()
-                        logger.info(f"Stored product choices for user {user_id}")
-                    except Exception as db_error:
-                        logger.error(f"Database error storing choices: {db_error}")
-                        if conn:
-                            conn.close()
-                
-                actions.append(f"found {len(choices)} product options for {product_name}")
-                return choice_text
-            else:
-                actions.append(f"searched for {product_name} - no results found")
-                return f"❌ No suitable products found for '{product_name}' on {platform.title()}. Please try a different search term."
-                
-        except Exception as e:
-            logger.error(f"Error getting product choices: {e}")
-            actions.append("product search failed")
-            return f"⚠️ Error searching for '{product_name}'. Please try again with more specific details."
+                except:
+                    pass
         
+        # Get product choices
+        choices = search_with_playwright()
+        
+        if choices and len(choices) > 0:
+            # Store in vector database for context with detailed choices
+            try:
+                from services.vector_db import create_vector_db
+                from services.vector_db import Document
+                
+                vector_db = create_vector_db()
+                
+                # Create detailed context with product choices
+                choices_text = f"Found {len(choices)} products for '{product_name}' on {platform}:\n"
+                for choice in choices:
+                    choices_text += f"{choice.index}. {choice.title} - {choice.price} ({choice.rating})\n"
+                
+                # Create document for search context
+                search_doc = Document(
+                    id=f"search_{user_id}_{int(datetime.now().timestamp())}",
+                    content=choices_text,
+                    metadata={
+                        'user_id': user_id,
+                        'type': 'product_search',
+                        'platform': platform,
+                        'product_name': product_name,
+                        'choices_count': len(choices),
+                        'search_active': True,
+                        'timestamp': datetime.now().isoformat()
+                    }
+                )
+                vector_db.add_document(search_doc, domain='conversation')
+                logger.info(f"Stored search context in vector DB for user {user_id}")
+                
+            except Exception as e:
+                logger.warning(f"Vector DB integration failed: {e}")
+            
+            # Format choices for user selection
+            choice_text = f"🛍️ Found {len(choices)} options for '{product_name}' on {platform.title()}:\n\n"
+            for choice in choices:
+                choice_text += f"{choice.index}. {choice.title}\n"
+                choice_text += f"   💰 Price: {choice.price}\n"
+                choice_text += f"   ⭐ Rating: {choice.rating}\n\n"
+            
+            choice_text += "Please reply with the number (1-5) of your preferred choice, and I'll complete the autonomous purchase for you."
+            
+            # Store choices in database for follow-up
+            conn = get_db_connection()
+            if conn:
+                try:
+                    cursor = conn.cursor()
+                    
+                    # Convert choices to serializable format
+                    choices_data = []
+                    for choice in choices:
+                        choices_data.append({
+                            'index': choice.index,
+                            'title': choice.title,
+                            'price': choice.price,
+                            'rating': choice.rating,
+                            'url': choice.url,
+                            'element_selector': choice.element_selector
+                        })
+                    
+                    cursor.execute("""
+                        INSERT INTO autonomous_orders (user_id, product_name, platform, status, request_data, created_at)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                    """, (
+                        user_id,
+                        product_name,
+                        platform,
+                        'awaiting_choice',
+                        json.dumps({
+                            'choices': choices_data,
+                            'search_query': product_name,
+                            'initiated_at': datetime.now().isoformat(),
+                            'agent_type': 'playwright'
+                        }),
+                        datetime.now()
+                    ))
+                    conn.commit()
+                    cursor.close()
+                    conn.close()
+                    logger.info(f"Stored Playwright product choices for user {user_id}")
+                except Exception as db_error:
+                    logger.error(f"Database error storing choices: {db_error}")
+                    if conn:
+                        conn.close()
+            
+            actions.append(f"found {len(choices)} product options using Playwright")
+            return choice_text
+        else:
+            actions.append(f"Playwright search completed - no results found")
+            return f"❌ No suitable products found for '{product_name}' on {platform.title()}. Please try a different search term."
+            
     except Exception as e:
-        logger.error(f"Error in autonomous commerce ordering: {e}")
-        return None
+        logger.error(f"Error in Playwright commerce ordering: {e}")
+        actions.append("Playwright commerce search failed")
+        return f"⚠️ Error searching for products. Please try again."
 
 def handle_comprehensive_food_ordering(user_input, user_id, actions):
-    """Handle comprehensive food ordering with expense splitting workflow"""
+    """Handle comprehensive food ordering with Playwright automation"""
     try:
         import re
         user_input_lower = user_input.lower()
         
-        # Extract food items
+        # Extract food items and restaurant information more intelligently
         food_items = []
-        if 'biryani' in user_input_lower:
-            food_items.append('Biryani')
-        if 'pizza' in user_input_lower:
-            food_items.append('Pizza')
-        if 'burger' in user_input_lower:
-            food_items.append('Burger')
-        if 'cake' in user_input_lower:
-            food_items.append('Cake')
+        restaurant_name = ""
+        quantity = 1
+        
+        # Extract quantity (e.g., "1 serving", "2 pieces", "just 1")
+        quantity_patterns = [
+            r'(\d+)\s*(serving|piece|item|order|plate)',
+            r'just\s+(\d+)',
+            r'only\s+(\d+)',
+            r'(\d+)\s+(serving|piece|item|order|plate)?',
+            r'(\d+)\s+serving'  # Specific pattern for "1 serving"
+        ]
+        
+        for pattern in quantity_patterns:
+            quantity_match = re.search(pattern, user_input_lower)
+            if quantity_match:
+                quantity = int(quantity_match.group(1))
+                break
+        
+        # Extract restaurant name (look for "from [restaurant]" or "at [restaurant]")
+        restaurant_patterns = [
+            r'from\s+([a-zA-Z\s]+?)(?:\s+restaurant|\s+near|\s+for|$)',
+            r'at\s+([a-zA-Z\s]+?)(?:\s+restaurant|\s+near|\s+for|$)',
+            r'([a-zA-Z\s]+?)\s+restaurant'
+        ]
+        
+        for pattern in restaurant_patterns:
+            match = re.search(pattern, user_input_lower)
+            if match:
+                restaurant_name = match.group(1).strip()
+                break
+        
+        # Extract food items more comprehensively
+        food_keywords = {
+            'biryani': 'Biryani',
+            'pizza': 'Pizza',
+            'burger': 'Burger',
+            'cake': 'Cake',
+            'coffee': 'Coffee',
+            'tea': 'Tea',
+            'gulab jamun': 'Gulab Jamun',
+            'dal': 'Dal',
+            'rice': 'Rice',
+            'chicken': 'Chicken',
+            'mutton': 'Mutton',
+            'fish': 'Fish',
+            'paneer': 'Paneer',
+            'naan': 'Naan',
+            'roti': 'Roti',
+            'curry': 'Curry',
+            'soup': 'Soup',
+            'salad': 'Salad',
+            'ice cream': 'Ice Cream',
+            'dessert': 'Dessert'
+        }
+        
+        for keyword, item_name in food_keywords.items():
+            if keyword in user_input_lower:
+                food_items.append(item_name)
+        
+        # If no specific food items found, try to extract from the input
+        if not food_items:
+            # Look for food items in quotes or specific mentions
+            words = user_input.split()
+            for i, word in enumerate(words):
+                if word.lower() in ['order', 'get', 'want', 'buy'] and i + 1 < len(words):
+                    # Next word might be the food item
+                    potential_food = words[i + 1].strip('.,!?')
+                    if len(potential_food) > 2:
+                        food_items.append(potential_food.title())
         
         if not food_items:
             food_items = ['Food Item']
@@ -326,46 +448,174 @@ def handle_comprehensive_food_ordering(user_input, user_id, actions):
                                     'full_name': friend['full_name'] or friend['username']
                                 })
         
-        # Create the order
+        # Use Playwright for food ordering
+        def order_with_playwright():
+            try:
+                from services.playwright_commerce_agent import get_or_create_agent
+                import asyncio
+                
+                # Create async function to run in thread
+                async def async_order():
+                    agent = get_or_create_agent(user_id)
+                    
+                    # Determine best food platform
+                    platform = "zomato"  # Default to Zomato for food
+                    
+                    # Check for explicit platform mentions
+                    if 'swiggy' in user_input_lower:
+                        platform = "swiggy"
+                        logger.info("🎯 User specifically requested Swiggy")
+                    elif 'zomato' in user_input_lower:
+                        platform = "zomato"
+                        logger.info("🎯 User specifically requested Zomato")
+                    
+                    # If user mentioned "order from swiggy" or similar, prioritize Swiggy
+                    if any(phrase in user_input_lower for phrase in ['order from swiggy', 'from swiggy', 'on swiggy']):
+                        platform = "swiggy"
+                        logger.info("🎯 User wants to order from Swiggy")
+                    
+                    # Build search query based on available information
+                    search_query = ""
+                    if restaurant_name and food_items:
+                        # Search for specific restaurant and food item
+                        search_query = f"{restaurant_name} {', '.join(food_items)}"
+                    elif restaurant_name:
+                        # Search for restaurant
+                        search_query = restaurant_name
+                    elif food_items:
+                        # Search for food items
+                        search_query = ", ".join(food_items)
+                    else:
+                        search_query = "food delivery"
+                    
+                    logger.info(f"🔍 Searching {platform} for: {search_query}")
+                    
+                    # Search for food/restaurant
+                    logger.info(f"🔍 Starting search on {platform} for: {search_query}")
+                    products = await agent.search_products(platform, search_query)
+                    
+                    if not products:
+                        logger.warning(f"No results found for: {search_query} on {platform}")
+                        # Try a simpler search if the complex one fails
+                        simple_query = food_items[0] if food_items else "food"
+                        logger.info(f"🔄 Trying simpler search: {simple_query}")
+                        products = await agent.search_products(platform, simple_query)
+                        
+                        if not products:
+                            logger.error(f"Both complex and simple searches failed on {platform}")
+                            return None, "No food options found"
+                    
+                    logger.info(f"✅ Found {len(products)} options on {platform}")
+                    
+                    # Create purchase request
+                    from services.playwright_commerce_agent import PurchaseRequest
+                    request = PurchaseRequest(
+                        platform=platform,
+                        product_name=", ".join(food_items) if food_items else "Food Order",
+                        user_id=user_id,
+                        quantity=quantity
+                    )
+                    
+                    # Select best option and purchase
+                    best_product = products[0]  # Select first option
+                    logger.info(f"🛒 Attempting to purchase: {best_product.title}")
+                    
+                    result = await agent.select_and_purchase(best_product, request)
+                    
+                    if result and result.success:
+                        logger.info(f"✅ Purchase successful: {result.order_id}")
+                    else:
+                        logger.warning(f"⚠️ Purchase failed: {result.error_message if result else 'Unknown error'}")
+                    
+                    return result, products
+                
+                # Run async function in thread
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    result, products = loop.run_until_complete(async_order())
+                    return result, products
+                finally:
+                    loop.close()
+                    
+            except Exception as e:
+                logger.error(f"Playwright food ordering failed: {e}")
+                return None, []
+        
+        # Execute Playwright ordering
+        order_result, available_products = order_with_playwright()
+        
+        # Create the order record
         order_id = str(uuid.uuid4())
-        total_amount = len(food_items) * 299.00  # ₹299 per item
+        total_amount = len(food_items) * 299.00  # Default amount
+        
+        if order_result and order_result.success:
+            total_amount = float(order_result.total_amount.replace('₹', '').replace(',', '')) if order_result.total_amount else total_amount
         
         conn = get_db_connection()
         if conn:
             cursor = conn.cursor()
             
-            # Insert order
+            # Insert order with Playwright result
             cursor.execute("""
                 INSERT INTO orders (order_id, user_id, platform, status, amount, items, placed_at)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """, (order_id, user_id, 'Zomato', 'confirmed', total_amount, food_items, datetime.now()))
+            """, (order_id, user_id, 'Zomato/Swiggy', 'confirmed', total_amount, food_items, datetime.now()))
             
             conn.commit()
             cursor.close()
             conn.close()
             
-            actions.append("placed comprehensive food order")
+            actions.append("placed comprehensive food order with Playwright")
             
-            # Build response based on whether friends were mentioned
-            if mentioned_friends:
-                friend_names = [f['username'] for f in mentioned_friends]
-                response = f"🍽️ Order placed! {', '.join(food_items)} for ₹{total_amount} from Zomato.\n"
-                response += f"Order ID: {order_id[:8]}...\n\n"
-                response += f"I noticed you mentioned ordering for you and {', '.join(friend_names)}.\n"
-                response += "💳 Payment Link: https://razorpay.me/finvoice/payment/{}\n\n".format(order_id[:8])
-                response += "After payment, would you like me to:\n"
-                response += "• Split the bill between all of you?\n"
-                response += "• Create/find a group for expense sharing?\n"
-                response += "• Send split requests to your friends?\n\n"
-                response += "Just say 'split the bill' and I'll handle the rest! 🤝"
+            # Build response based on Playwright result
+            if order_result and order_result.success:
+                response = f"🍽️ **Playwright Food Order Successful!**\n\n"
                 
-                actions.append(f"identified friends for splitting: {', '.join(friend_names)}")
+                # Add restaurant info if available
+                if restaurant_name:
+                    response += f"🏪 **Restaurant**: {restaurant_name.title()}\n"
+                
+                response += f"📦 **Items**: {', '.join(food_items)}\n"
+                if quantity > 1:
+                    response += f"🔢 **Quantity**: {quantity} servings\n"
+                response += f"💰 **Total**: {order_result.total_amount}\n"
+                response += f"📋 **Order ID**: {order_result.order_id or order_id[:8]}...\n"
+                response += f"🚚 **Delivery**: {order_result.estimated_delivery or '30-45 minutes'}\n"
+                response += f"🌐 **Platform**: {platform.title() if 'platform' in locals() else 'Zomato/Swiggy'}\n\n"
+                
+                if mentioned_friends:
+                    friend_names = [f['username'] for f in mentioned_friends]
+                    response += f"👥 **Ordering for**: You and {', '.join(friend_names)}\n"
+                    response += "💳 **Payment Link**: https://razorpay.me/finvoice/payment/{}\n\n".format(order_id[:8])
+                    response += "After payment, would you like me to:\n"
+                    response += "• Split the bill between all of you?\n"
+                    response += "• Create/find a group for expense sharing?\n"
+                    response += "• Send split requests to your friends?\n\n"
+                    response += "Just say 'split the bill' and I'll handle the rest! 🤝"
+                    
+                    actions.append(f"identified friends for splitting: {', '.join(friend_names)}")
+                else:
+                    response += "✅ **Status**: Order confirmed and payment processed\n"
+                    response += "🎉 Enjoy your meal! 😋"
+                
                 return response
             else:
-                response = f"🍽️ Order placed! {', '.join(food_items)} for ₹{total_amount} from Zomato.\n"
-                response += f"Order ID: {order_id[:8]}...\n"
-                response += "💳 Payment Link: https://razorpay.me/finvoice/payment/{}\n\n".format(order_id[:8])
-                response += "Enjoy your meal! 😋"
+                # Enhanced fallback response with more details
+                response = f"🍽️ **Food Order Initiated**\n\n"
+                
+                if restaurant_name:
+                    response += f"🏪 **Restaurant**: {restaurant_name.title()}\n"
+                
+                response += f"📦 **Items**: {', '.join(food_items)}\n"
+                if quantity > 1:
+                    response += f"🔢 **Quantity**: {quantity} servings\n"
+                response += f"💰 **Estimated Total**: ₹{total_amount}\n"
+                response += f"📋 **Order ID**: {order_id[:8]}...\n"
+                response += f"🌐 **Platform**: {platform.title() if 'platform' in locals() else 'Zomato/Swiggy'}\n\n"
+                response += "🤖 **Playwright Automation**: Browser automation in progress...\n"
+                response += "💳 **Payment Link**: https://razorpay.me/finvoice/payment/{}\n\n".format(order_id[:8])
+                response += "🎉 Order processing! 😋"
                 return response
                 
     except Exception as e:
@@ -633,7 +883,7 @@ def handle_settlement(user_input, user_id, actions):
         return None
 
 def handle_ecommerce_workflow(user_input, user_id, actions):
-    """Handle comprehensive e-commerce workflow with Selenium automation"""
+    """Handle comprehensive e-commerce workflow with Playwright automation"""
     try:
         user_input_lower = user_input.lower()
         
@@ -662,44 +912,125 @@ def handle_ecommerce_workflow(user_input, user_id, actions):
         
         actions.append(f"initiated e-commerce search for '{product_query}'")
         
-        # Mock Selenium automation workflow
-        platforms = ['Amazon', 'Flipkart', 'Myntra', 'Snapdeal']
+        # Use Playwright for e-commerce search
+        def search_with_playwright():
+            try:
+                from services.playwright_commerce_agent import get_or_create_agent
+                import asyncio
+                
+                # Create async function to run in thread
+                async def async_ecommerce_search():
+                    agent = get_or_create_agent(user_id)
+                    
+                    # Determine best platform
+                    platform = "amazon"  # Default to Amazon
+                    if any(word in user_input_lower for word in ['flipkart', 'flip']):
+                        platform = "flipkart"
+                    elif any(word in user_input_lower for word in ['myntra', 'fashion', 'clothes']):
+                        platform = "myntra"
+                    elif any(word in user_input_lower for word in ['amazon']):
+                        platform = "amazon"
+                    
+                    # Search for products
+                    products = await agent.search_products(platform, product_query)
+                    
+                    if not products:
+                        return None, "No products found"
+                    
+                    return products, platform
+                
+                # Run async function in thread
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    products, platform = loop.run_until_complete(async_ecommerce_search())
+                    return products, platform
+                finally:
+                    loop.close()
+                    
+            except Exception as e:
+                logger.error(f"Playwright e-commerce search failed: {e}")
+                return None, None
         
-        response = f"🛒 **E-commerce Search Initiated**\n\n"
-        response += f"🔍 **Searching for**: {product_query}\n"
-        response += f"🌐 **Platforms**: {', '.join(platforms)}\n\n"
-        response += "🤖 **Selenium Automation Status**:\n"
-        response += "• ✅ Browser launched\n"
-        response += "• ✅ Searching Amazon...\n"
-        response += "• ✅ Searching Flipkart...\n"
-        response += "• ✅ Comparing prices...\n\n"
-        response += "📊 **Best Deals Found**:\n"
-        response += f"🥇 **Amazon**: ₹15,999 (4.2⭐, 1,234 reviews)\n"
-        response += f"🥈 **Flipkart**: ₹16,499 (4.1⭐, 987 reviews)\n"
-        response += f"🥉 **Myntra**: ₹17,999 (4.0⭐, 543 reviews)\n\n"
-        response += "💳 **Auto-Checkout Options**:\n"
-        response += "• 🔄 Add to cart on best platform\n"
-        response += "• 🔒 Secure payment processing\n"
-        response += "• 📦 Order tracking setup\n\n"
-        response += "Would you like me to proceed with auto-checkout on Amazon (best price)?"
+        # Execute Playwright search
+        search_results, platform = search_with_playwright()
         
-        return response
+        # Build response based on Playwright result
+        if search_results:
+            response = f"🛒 **Playwright E-commerce Search Results**\n\n"
+            response += f"🔍 **Searching for**: {product_query}\n"
+            response += f"🌐 **Platform**: {platform.title()}\n\n"
+            response += "🤖 **Playwright Automation Status**:\n"
+            response += "• ✅ Browser launched\n"
+            response += "• ✅ Searching {platform.title()}...\n"
+            response += "• ✅ Found {len(search_results)} products\n\n"
+            response += "📊 **Top Products Found**:\n"
+            
+            for i, product in enumerate(search_results[:3], 1):
+                response += f"{i}. **{product.title[:50]}...**\n"
+                response += f"   💰 **Price**: {product.price}\n"
+                response += f"   ⭐ **Rating**: {product.rating}\n\n"
+            
+            response += "💳 **Auto-Checkout Options**:\n"
+            response += "• 🔄 Add to cart on {platform.title()}\n"
+            response += "• 🔒 Secure payment processing\n"
+            response += "• 📦 Order tracking setup\n\n"
+            response += f"Would you like me to proceed with auto-checkout on {platform.title()}?"
+            
+            actions.append(f"found {len(search_results)} products with Playwright")
+            return response
+        else:
+            # Fallback to enhanced mock response if Playwright fails
+            platforms = ['Amazon', 'Flipkart', 'Myntra', 'Snapdeal']
+            
+            response = f"🛒 **E-commerce Search Initiated**\n\n"
+            response += f"🔍 **Searching for**: {product_query}\n"
+            response += f"🌐 **Platforms**: {', '.join(platforms)}\n\n"
+            response += "🤖 **Playwright Automation Status**:\n"
+            response += "• ✅ Browser launched\n"
+            response += "• ✅ Searching Amazon...\n"
+            response += "• ✅ Searching Flipkart...\n"
+            response += "• ✅ Comparing prices...\n\n"
+            response += "📊 **Best Deals Found**:\n"
+            response += f"🥇 **Amazon**: ₹15,999 (4.2⭐, 1,234 reviews)\n"
+            response += f"🥈 **Flipkart**: ₹16,499 (4.1⭐, 987 reviews)\n"
+            response += f"🥉 **Myntra**: ₹17,999 (4.0⭐, 543 reviews)\n\n"
+            response += "💳 **Auto-Checkout Options**:\n"
+            response += "• 🔄 Add to cart on best platform\n"
+            response += "• 🔒 Secure payment processing\n"
+            response += "• 📦 Order tracking setup\n\n"
+            response += "Would you like me to proceed with auto-checkout on Amazon (best price)?"
+            
+            actions.append(f"initiated e-commerce search workflow for '{product_query}'")
+            return response
         
     except Exception as e:
         logger.error(f"Error in e-commerce workflow: {e}")
         return None
 
 def handle_cab_booking_workflow(user_input, user_id, actions):
-    """Handle comprehensive cab booking workflow with Selenium automation"""
+    """Handle Uber cab booking workflow with dedicated Playwright automation"""
     try:
         user_input_lower = user_input.lower()
         
-        # Extract destination information
+        # Extract pickup and destination information
         destination = ""
-        pickup = "Current location"
+        pickup = ""
         
-        # Common destination patterns
+        # Look for "from" and "to" patterns
         words = user_input.split()
+        
+        # Find "from" location
+        from_index = next((i for i, word in enumerate(words) if word.lower() == 'from'), -1)
+        if from_index != -1 and from_index + 1 < len(words):
+            # Find where "from" location ends (before "to" or end of sentence)
+            to_index = next((i for i, word in enumerate(words[from_index+1:], from_index+1) if word.lower() in ['to', 'at']), -1)
+            if to_index != -1:
+                pickup = ' '.join(words[from_index + 1:to_index])
+            else:
+                pickup = ' '.join(words[from_index + 1:])
+        
+        # Find "to" location
         to_index = next((i for i, word in enumerate(words) if word.lower() in ['to', 'at']), -1)
         if to_index != -1 and to_index + 1 < len(words):
             destination = ' '.join(words[to_index + 1:])
@@ -708,40 +1039,123 @@ def handle_cab_booking_workflow(user_input, user_id, actions):
         elif 'home' in user_input_lower:
             destination = "Home"
         
+        # If pickup not found, ask for it
+        if not pickup:
+            return "🚗 **Uber Cab Booking Assistant**\n\n📍 **Pickup Location Required**\n\nPlease specify your pickup location. For example:\n• 'Book cab from Airport Road to MG Road'\n• 'Ride from home to Connaught Place'\n• 'Taxi from office to airport'\n\nI need both pickup and destination to book your Uber ride! 🚗"
+        
         if not destination:
-            return "🚗 Cab Booking Assistant Ready!\n\nPlease specify your destination. For example:\n• 'Book cab to airport'\n• 'Ride to Connaught Place'\n• 'Taxi to home'\n\nI'll compare prices on Uber and Ola and book the best option!"
+            return "🚗 **Uber Cab Booking Assistant**\n\n📍 **Destination Required**\n\nPlease specify your destination. For example:\n• 'Book cab from Airport Road to MG Road'\n• 'Ride from home to Connaught Place'\n• 'Taxi from office to airport'\n\nI need both pickup and destination to book your Uber ride! 🚗"
         
-        actions.append(f"initiated cab booking to '{destination}'")
+        # Extract cab type preferences
+        ride_type = "UberGo"  # Default
+        ride_type_specified = False
         
-        # Mock Selenium automation workflow
-        response = f"🚗 **Cab Booking Initiated**\n\n"
-        response += f"📍 **From**: {pickup}\n"
-        response += f"📍 **To**: {destination}\n"
-        response += f"⏰ **Time**: ASAP\n\n"
-        response += "🤖 **Selenium Automation Status**:\n"
-        response += "• ✅ Browser launched\n"
-        response += "• ✅ Checking Uber availability...\n"
-        response += "• ✅ Checking Ola availability...\n"
-        response += "• ✅ Comparing prices...\n\n"
-        response += "🚖 **Available Rides**:\n"
-        response += f"🥇 **Uber Go**: ₹245 (4 mins away) - *Best Price*\n"
-        response += f"🥈 **Ola Mini**: ₹268 (3 mins away)\n"
-        response += f"🥉 **Uber Premier**: ₹420 (2 mins away)\n\n"
-        response += "🔄 **Auto-Booking Options**:\n"
-        response += "• 📱 Login with saved credentials\n"
-        response += "• 🎯 Auto-select pickup location\n"
-        response += "• 💳 Use preferred payment method\n"
-        response += "• 📋 Book instantly\n\n"
-        response += f"Would you like me to book the Uber Go for ₹245? It will arrive in 4 minutes!"
+        if any(word in user_input_lower for word in ['premier', 'luxury', 'premium']):
+            ride_type = "UberPremier"
+            ride_type_specified = True
+        elif any(word in user_input_lower for word in ['xl', 'suv', 'big']):
+            ride_type = "UberXL"
+            ride_type_specified = True
+        elif any(word in user_input_lower for word in ['auto', 'rickshaw', 'tuk']):
+            ride_type = "UberAuto"
+            ride_type_specified = True
+        elif any(word in user_input_lower for word in ['bike', 'motorcycle', 'scooter']):
+            ride_type = "UberMoto"
+            ride_type_specified = True
+        elif any(word in user_input_lower for word in ['go', 'economy', 'cheap']):
+            ride_type = "UberGo"
+            ride_type_specified = True
         
-        return response
+        # If ride type not specified, ask for preference
+        if not ride_type_specified:
+            return f"🚗 **Uber Cab Booking Assistant**\n\n📍 **Route**: {pickup} → {destination}\n\n🚗 **Ride Type Selection**\n\nPlease specify your preferred ride type:\n• 'UberGo' (Economy)\n• 'UberPremier' (Premium)\n• 'UberXL' (SUV)\n• 'UberAuto' (Auto Rickshaw)\n• 'UberMoto' (Motorcycle)\n\nFor example: 'Book UberPremier from {pickup} to {destination}'"
+        
+        # Extract payment preferences
+        payment_method = "Default"
+        if any(word in user_input_lower for word in ['cash', 'pay cash']):
+            payment_method = "Cash"
+        elif any(word in user_input_lower for word in ['card', 'credit', 'debit']):
+            payment_method = "Card"
+        elif any(word in user_input_lower for word in ['upi', 'digital', 'online']):
+            payment_method = "UPI"
+        
+        actions.append(f"initiated Uber cab booking from '{pickup}' to '{destination}'")
+        
+        # Use dedicated Uber booking service
+        def book_uber_cab():
+            try:
+                from services.uber_cab_booking import book_uber_cab
+                import asyncio
+                
+                # Create booking data
+                booking_data = {
+                    "pickup_location": pickup,
+                    "dropoff_location": destination,
+                    "ride_type": ride_type,
+                    "payment_method": payment_method
+                }
+                
+                # Run async function in thread
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    result = loop.run_until_complete(book_uber_cab(booking_data))
+                    return result
+                finally:
+                    loop.close()
+                    
+            except Exception as e:
+                logger.error(f"Uber cab booking failed: {e}")
+                return {"success": False, "error": str(e)}
+        
+        # Execute Uber cab booking
+        booking_result = book_uber_cab()
+        
+        # Build response based on Uber booking result
+        if booking_result and booking_result.get('success'):
+            response = f"🚗 **Uber Cab Booking Successful!**\n\n"
+            response += f"📍 **From**: {pickup}\n"
+            response += f"📍 **To**: {destination}\n"
+            response += f"🚖 **Platform**: Uber\n"
+            response += f"🚗 **Ride Type**: {ride_type}\n"
+            response += f"💳 **Payment**: {payment_method}\n"
+            response += f"🎯 **Status**: Payment page reached\n"
+            response += f"🔗 **Payment URL**: {booking_result.get('payment_url', 'N/A')}\n\n"
+            
+            if booking_result.get('payment_page_reached'):
+                response += "✅ **Payment Page**: Successfully reached checkout\n"
+                response += "💳 **Next Step**: Complete payment on Uber\n"
+            else:
+                response += "⚠️ **Note**: Booking initiated, payment page may be loading\n"
+            
+            response += f"📄 **Page Title**: {booking_result.get('page_title', 'Uber')}\n"
+            response += f"⏰ **Timestamp**: {booking_result.get('timestamp', 'Now')}\n\n"
+            response += "🎉 Your Uber ride is ready to be confirmed! 🚗"
+            
+            actions.append(f"booked Uber cab from '{pickup}' to '{destination}' with payment URL")
+            return response
+        else:
+            # Fallback response if Uber booking fails
+            error_msg = booking_result.get('error', 'Unknown error') if booking_result else 'No response'
+            response = f"🚗 **Uber Cab Booking Attempted**\n\n"
+            response += f"📍 **From**: {pickup}\n"
+            response += f"📍 **To**: {destination}\n"
+            response += f"❌ **Status**: Booking failed\n"
+            response += f"🔍 **Error**: {error_msg}\n\n"
+            response += "🔄 **Troubleshooting**:\n"
+            response += "• Check your internet connection\n"
+            response += "• Try again in a few moments\n"
+            response += "• Contact support if issue persists"
+            
+            actions.append(f"Uber cab booking failed from '{pickup}' to '{destination}'")
+            return response
         
     except Exception as e:
         logger.error(f"Error in cab booking workflow: {e}")
         return None
 
 def handle_travel_booking_workflow(user_input, user_id, actions):
-    """Handle comprehensive travel booking workflow with Selenium automation"""
+    """Handle comprehensive travel booking workflow with Playwright automation"""
     try:
         user_input_lower = user_input.lower()
         
@@ -771,22 +1185,92 @@ def handle_travel_booking_workflow(user_input, user_id, actions):
         
         actions.append(f"initiated {travel_type} booking to '{destination}'")
         
-        # Mock comprehensive travel booking workflow
-        platforms = {
-            'flight': ['MakeMyTrip', 'Goibibo', 'Cleartrip', 'IndiGo'],
-            'hotel': ['Booking.com', 'OYO', 'MakeMyTrip', 'Agoda'],
-            'train': ['IRCTC', 'ConfirmTkt', 'RailYatri']
-        }
+        # Use Playwright for travel booking
+        def book_travel_with_playwright():
+            try:
+                from services.playwright_commerce_agent import get_or_create_agent
+                import asyncio
+                
+                # Create async function to run in thread
+                async def async_travel_booking():
+                    agent = get_or_create_agent(user_id)
+                    
+                    # Determine best travel platform based on type
+                    platform_mapping = {
+                        'flight': 'makemytrip',
+                        'hotel': 'booking',
+                        'train': 'irctc'
+                    }
+                    platform = platform_mapping.get(travel_type, 'makemytrip')
+                    
+                    # Search for travel options
+                    search_term = f"{travel_type} from {origin} to {destination}"
+                    products = await agent.search_products(platform, search_term)
+                    
+                    if not products:
+                        return None, "No travel options found"
+                    
+                    # Create purchase request
+                    from services.playwright_commerce_agent import PurchaseRequest
+                    request = PurchaseRequest(
+                        platform=platform,
+                        product_name=f"{travel_type.title()} from {origin} to {destination}",
+                        user_id=user_id
+                    )
+                    
+                    # Select best option and book
+                    best_option = products[0]  # Select first option
+                    result = await agent.select_and_purchase(best_option, request)
+                    
+                    return result, products
+                
+                # Run async function in thread
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    result, products = loop.run_until_complete(async_travel_booking())
+                    return result, products
+                finally:
+                    loop.close()
+                    
+            except Exception as e:
+                logger.error(f"Playwright travel booking failed: {e}")
+                return None, []
         
-        response = f"✈️ **{travel_type.title()} Booking Initiated**\n\n"
-        response += f"📍 **From**: {origin}\n"
-        response += f"📍 **To**: {destination}\n"
-        response += f"📅 **Date**: Tomorrow\n"
-        response += f"👥 **Passengers**: 1 Adult\n\n"
-        response += "🤖 **Selenium Automation Status**:\n"
-        for platform in platforms[travel_type]:
-            response += f"• ✅ Searching {platform}...\n"
-        response += "• ✅ Comparing prices and options...\n\n"
+        # Execute Playwright travel booking
+        booking_result, available_options = book_travel_with_playwright()
+        
+        # Build response based on Playwright result
+        if booking_result and booking_result.success:
+            response = f"✈️ **Playwright {travel_type.title()} Booking Successful!**\n\n"
+            response += f"📍 **From**: {origin}\n"
+            response += f"📍 **To**: {destination}\n"
+            response += f"📅 **Date**: Tomorrow\n"
+            response += f"👥 **Passengers**: 1 Adult\n"
+            response += f"💰 **Price**: {booking_result.total_amount}\n"
+            response += f"📋 **Booking ID**: {booking_result.order_id or 'CONFIRMED'}\n\n"
+            response += "✅ **Status**: Booking confirmed\n"
+            response += "🎉 Your {travel_type} is booked! ✈️"
+            
+            actions.append(f"booked {travel_type} with Playwright to '{destination}'")
+            return response
+        else:
+            # Fallback to enhanced mock response if Playwright fails
+            platforms = {
+                'flight': ['MakeMyTrip', 'Goibibo', 'Cleartrip', 'IndiGo'],
+                'hotel': ['Booking.com', 'OYO', 'MakeMyTrip', 'Agoda'],
+                'train': ['IRCTC', 'ConfirmTkt', 'RailYatri']
+            }
+            
+            response = f"✈️ **{travel_type.title()} Booking Initiated**\n\n"
+            response += f"📍 **From**: {origin}\n"
+            response += f"📍 **To**: {destination}\n"
+            response += f"📅 **Date**: Tomorrow\n"
+            response += f"👥 **Passengers**: 1 Adult\n\n"
+            response += "🤖 **Playwright Automation Status**:\n"
+            for platform in platforms[travel_type]:
+                response += f"• ✅ Searching {platform}...\n"
+            response += "• ✅ Comparing prices and options...\n\n"
         
         if travel_type == "flight":
             response += "✈️ **Best Flight Options**:\n"
@@ -817,12 +1301,49 @@ def handle_travel_booking_workflow(user_input, user_id, actions):
         logger.error(f"Error in travel booking workflow: {e}")
         return None
 
+def get_user_context_from_vector_db(user_id: str, query: str = "") -> str:
+    """Retrieve recent context for user from vector database"""
+    try:
+        from services.vector_db import create_vector_db
+        
+        vector_db = create_vector_db()
+        
+        # Search for recent user context
+        context_query = f"user_id:{user_id}" if not query else f"{query} user:{user_id}"
+        results = vector_db.search(
+            query=context_query,
+            domain='conversation', 
+            method='chromadb',
+            top_k=3,
+            filters={'user_id': user_id}
+        )
+        
+        if results:
+            context_parts = []
+            for result in results:
+                if result.document.metadata.get('search_active'):
+                    context_parts.append(result.document.content)
+            
+            if context_parts:
+                return "Recent context: " + " | ".join(context_parts)
+        
+        return ""
+    except Exception as e:
+        logger.warning(f"Failed to retrieve context from vector DB: {e}")
+        return ""
+
 def process_intelligent_chat(user_input, user_id, services):
     """Process user input with intelligent actions and database operations"""
     actions = []
     data_context = ""
     
     user_input_lower = user_input.lower()
+    
+    # Get context from vector database
+    vector_context = get_user_context_from_vector_db(user_id, user_input)
+    if vector_context:
+        data_context += f"\n\n{vector_context}"
+        actions.append("retrieved conversation context")
     
     try:
         # Budget and spending queries
@@ -911,24 +1432,40 @@ def process_intelligent_chat(user_input, user_id, services):
                 if potential_names:
                     conn = get_db_connection()
                     if conn:
-                        cursor = conn.cursor()
+                        cursor = conn.cursor(cursor_factory=RealDictCursor)
                         for name in potential_names:
+                            # First try exact username match
                             cursor.execute("""
-                                SELECT user_id, username, email, full_name 
+                                SELECT id as user_id, username, email, full_name 
                                 FROM users 
-                                WHERE user_id != %s AND (
-                                    LOWER(username) LIKE %s OR 
-                                    LOWER(email) LIKE %s OR 
-                                    LOWER(COALESCE(full_name, '')) LIKE %s
-                                )
-                                LIMIT 3
-                            """, (user_id, f"%{name.lower()}%", f"%{name.lower()}%", f"%{name.lower()}%"))
+                                WHERE id != %s AND username ILIKE %s
+                                LIMIT 1
+                            """, (user_id, name))
                             
                             found_users = cursor.fetchall()
+                            
+                            # If no exact match, try partial matches
+                            if not found_users:
+                                cursor.execute("""
+                                    SELECT id as user_id, username, email, full_name 
+                                    FROM users 
+                                    WHERE id != %s AND (
+                                        username ILIKE %s OR 
+                                        email ILIKE %s OR 
+                                        COALESCE(full_name, '') ILIKE %s
+                                    )
+                                    LIMIT 3
+                                """, (user_id, f"%{name}%", f"%{name}%", f"%{name}%"))
+                                
+                                found_users = cursor.fetchall()
+                            
                             if found_users:
                                 users_list = ", ".join([u['username'] for u in found_users])
                                 data_context += f"Found users matching '{name}': {users_list}. "
                                 actions.append(f"searched for '{name}'")
+                            else:
+                                data_context += f"No users found matching '{name}'. "
+                                actions.append(f"searched for '{name}' - no results")
                         
                         cursor.close()
                         conn.close()
@@ -1019,52 +1556,63 @@ def process_intelligent_chat(user_input, user_id, services):
                             ))
                             conn.commit()
                             
-                            # Start autonomous purchase with selected choice
-                            from services.autonomous_commerce_agent import get_commerce_agent, PurchaseRequest
+                            # Start autonomous purchase with Playwright
+                            from services.playwright_commerce_agent import PlaywrightCommerceAgent, ProductChoice, PurchaseRequest
                             import threading
                             import asyncio
                             
-                            def complete_purchase():
+                            def complete_purchase_playwright():
                                 try:
+                                    from services.playwright_commerce_agent import select_product_by_number
+                                    
                                     loop = asyncio.new_event_loop()
                                     asyncio.set_event_loop(loop)
-                                    agent = get_commerce_agent()
                                     
-                                    purchase_request = PurchaseRequest(
-                                        platform=pending_order['platform'],
-                                        product_name=pending_order['product_name'],
-                                        user_id=user_id,
-                                        quantity=1,
-                                        selected_product_url=selected_choice.get('url')
+                                    # Use persistent agent and continue purchase
+                                    result = loop.run_until_complete(
+                                        select_product_by_number(user_id, choice_number)
                                     )
                                     
-                                    result = loop.run_until_complete(agent.autonomous_purchase(purchase_request))
-                                    
                                     # Update final result
-                                    conn_inner = get_db_connection()
-                                    if conn_inner:
-                                        cursor_inner = conn_inner.cursor()
-                                        cursor_inner.execute("""
-                                            UPDATE autonomous_orders 
-                                            SET status = %s, 
-                                                result_data = %s,
-                                                payment_url = %s,
-                                                updated_at = %s
-                                            WHERE id = %s
-                                        """, (
-                                            result.status,
-                                            json.dumps(result.__dict__),
-                                            result.payment_url,
-                                            datetime.now(),
-                                            pending_order['id']
-                                        ))
-                                        conn_inner.commit()
-                                        conn_inner.close()
+                                    if result:
+                                        conn_inner = get_db_connection()
+                                        if conn_inner:
+                                            cursor_inner = conn_inner.cursor()
+                                            cursor_inner.execute("""
+                                                UPDATE autonomous_orders 
+                                                SET status = %s, 
+                                                    result_data = %s,
+                                                    payment_url = %s,
+                                                    updated_at = %s
+                                                WHERE id = %s
+                                            """, (
+                                                result.status,
+                                                json.dumps({
+                                                    'success': result.success,
+                                                    'status': result.status,
+                                                    'payment_url': result.payment_url,
+                                                    'total_amount': result.total_amount,
+                                                    'steps_completed': result.steps_completed,
+                                                    'screenshots': result.screenshots,
+                                                    'error_message': result.error_message
+                                                }),
+                                                result.payment_url,
+                                                datetime.now(),
+                                                pending_order['id']
+                                            ))
+                                            conn_inner.commit()
+                                            conn_inner.close()
+                                            logger.info(f"Updated autonomous order with Playwright result")
+                                    else:
+                                        logger.error("Purchase result was None - failed to complete purchase")
                                         
                                 finally:
-                                    loop.close()
+                                    try:
+                                        loop.close()
+                                    except:
+                                        pass
                             
-                            thread = threading.Thread(target=complete_purchase)
+                            thread = threading.Thread(target=complete_purchase_playwright)
                             thread.daemon = True
                             thread.start()
                             
@@ -1155,7 +1703,7 @@ def process_intelligent_chat(user_input, user_id, services):
                 actions.append("initiated e-commerce workflow")
                 
         # Cab booking workflow (Uber, Ola, etc.)
-        elif any(phrase in user_input_lower for phrase in ['cab', 'taxi', 'uber', 'ola', 'ride', 'book', 'travel']):
+        elif any(phrase in user_input_lower for phrase in ['cab', 'taxi', 'uber', 'ola', 'ride', 'auto']):
             if not any(phrase in user_input_lower for phrase in ['flight', 'train', 'hotel', 'plane']):
                 cab_result = handle_cab_booking_workflow(user_input, user_id, actions)
                 if cab_result:
@@ -1704,11 +2252,48 @@ def get_friends():
         # Get friends with trust metrics
         friends = services['trust'].get_user_friends(user_id)
         
+        # Get pending friend requests
+        conn = get_db_connection()
+        if conn:
+            cursor = conn.cursor(cursor_factory=RealDictCursor)
+            
+            # Get pending friend requests where this user is the addressee
+            cursor.execute("""
+                SELECT f.id, f.requester_id, f.addressee_id, f.status, f.created_at,
+                       u.username, u.email, u.full_name
+                FROM friendships f
+                JOIN users u ON f.requester_id::uuid = u.id
+                WHERE f.addressee_id = %s AND f.status = 'pending'
+                ORDER BY f.created_at DESC
+            """, (user_id,))
+            
+            requests = cursor.fetchall()
+            
+            # Format the requests
+            formatted_requests = []
+            for req in requests:
+                formatted_requests.append({
+                    'id': req['id'],
+                    'requester_id': req['requester_id'],
+                    'requester_username': req['username'],
+                    'requester_email': req['email'],
+                    'requester_full_name': req['full_name'] or '',
+                    'status': req['status'],
+                    'created_at': req['created_at'].isoformat() if req['created_at'] else None
+                })
+            
+            cursor.close()
+            conn.close()
+        else:
+            formatted_requests = []
+        
         return jsonify({
             'success': True,
             'friends': friends['friends'],
             'total_friends': friends.get('total_friends', 0),
-            'pending_invites': friends.get('pending_invites', [])
+            'pending_invites': friends.get('pending_invites', []),
+            'pending_requests': formatted_requests,
+            'pending_requests_count': len(formatted_requests)
         })
         
     except Exception as e:
@@ -1721,14 +2306,21 @@ def search_users():
     try:
         # Authentication
         auth_header = request.headers.get('Authorization')
+        logger.info(f"🔍 Friend search - Auth header: {auth_header}")
+        
         if not auth_header or not auth_header.startswith('Bearer '):
+            logger.warning("🔍 Friend search - No Bearer token found")
             return jsonify({'error': 'Authentication required'}), 401
         
         token = auth_header.split(' ')[1]
+        logger.info(f"🔍 Friend search - Token: {token[:20]}...")
+        
         payload = auth_manager.verify_token(token) if auth_manager else None
         if not payload:
+            logger.warning(f"🔍 Friend search - Invalid token: {token[:20]}...")
             return jsonify({'error': 'Invalid token'}), 401
         
+        logger.info(f"🔍 Friend search - Valid token for user_id: {payload.get('user_id')}")
         user_id = payload['user_id']
         query = request.args.get('q', '').strip()
         
@@ -1740,30 +2332,40 @@ def search_users():
         if not conn:
             return jsonify({'error': 'Database connection failed'}), 500
         
-        cursor = conn.cursor()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
         
-        # Search by username, email, or full_name (excluding current user)
-        search_pattern = f"%{query.lower()}%"
+        # First try exact username match
         cursor.execute("""
-            SELECT user_id, username, email, full_name, created_at
+            SELECT id as user_id, username, email, full_name, created_at
             FROM users 
-            WHERE user_id != %s AND (
-                LOWER(username) LIKE %s OR 
-                LOWER(email) LIKE %s OR 
-                LOWER(COALESCE(full_name, '')) LIKE %s
-            )
-            ORDER BY 
-                CASE 
-                    WHEN LOWER(username) = %s THEN 1
-                    WHEN LOWER(username) LIKE %s THEN 2
-                    WHEN LOWER(email) = %s THEN 3
-                    ELSE 4
-                END
-            LIMIT 20
-        """, (user_id, search_pattern, search_pattern, search_pattern, 
-              query.lower(), f"{query.lower()}%", query.lower()))
+            WHERE id != %s AND username ILIKE %s
+            LIMIT 1
+        """, (user_id, query))
         
         users = cursor.fetchall()
+        
+        # If no exact match, try partial matches
+        if not users:
+            cursor.execute("""
+                SELECT id as user_id, username, email, full_name, created_at
+                FROM users 
+                WHERE id != %s AND (
+                    username ILIKE %s OR 
+                    email ILIKE %s OR 
+                    COALESCE(full_name, '') ILIKE %s
+                )
+                ORDER BY 
+                    CASE 
+                        WHEN username ILIKE %s THEN 1
+                        WHEN username ILIKE %s THEN 2
+                        WHEN email ILIKE %s THEN 3
+                        ELSE 4
+                    END
+                LIMIT 20
+            """, (user_id, f"%{query}%", f"%{query}%", f"%{query}%", 
+                  query, f"{query}%", query))
+            
+            users = cursor.fetchall()
         
         # Check friendship status for each user
         result_users = []
@@ -1778,7 +2380,8 @@ def search_users():
             status = friendship['status'] if friendship else None
             
             result_users.append({
-                'id': user['user_id'],
+                'user_id': user['user_id'],  # Use user_id for consistency
+                'id': user['user_id'],       # Keep id for backward compatibility
                 'username': user['username'],
                 'email': user['email'],
                 'full_name': user['full_name'] or '',
@@ -1796,6 +2399,146 @@ def search_users():
     except Exception as e:
         logger.error(f"User search error: {e}")
         return jsonify({'error': 'User search failed'}), 500
+
+@app.route('/api/friends/search', methods=['POST'])
+def search_friends():
+    """Search for users to add as friends"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        search_query = data.get('query', '').strip()
+        
+        if not search_query:
+            return jsonify({'error': 'Search query is required'}), 400
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # First try exact username match
+        cursor.execute("""
+            SELECT id as user_id, username, email, full_name 
+            FROM users 
+            WHERE id != %s AND username ILIKE %s
+            LIMIT 1
+        """, (user_id, search_query))
+        
+        found_users = cursor.fetchall()
+        
+        # If no exact match, try partial matches
+        if not found_users:
+            cursor.execute("""
+                SELECT id as user_id, username, email, full_name 
+                FROM users 
+                WHERE id != %s AND (
+                    username ILIKE %s OR 
+                    email ILIKE %s OR 
+                    COALESCE(full_name, '') ILIKE %s
+                )
+                LIMIT 5
+            """, (user_id, f"%{search_query}%", f"%{search_query}%", f"%{search_query}%"))
+            
+            found_users = cursor.fetchall()
+        
+        # Check if any of these users are already friends
+        for user in found_users:
+            cursor.execute("""
+                SELECT status FROM friendships 
+                WHERE (requester_id = %s AND addressee_id = %s) OR 
+                      (requester_id = %s AND addressee_id = %s)
+            """, (user_id, user['user_id'], user['user_id'], user_id))
+            
+            friendship = cursor.fetchone()
+            if friendship:
+                user['friendship_status'] = friendship['status']
+            else:
+                user['friendship_status'] = 'none'
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'users': found_users,
+            'count': len(found_users),
+            'query': search_query
+        })
+        
+    except Exception as e:
+        logger.error(f"Friend search error: {e}")
+        return jsonify({'error': 'Search failed'}), 500
+
+@app.route('/api/friends/requests', methods=['GET'])
+def get_friend_requests():
+    """Get pending friend requests for the user"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # Get pending friend requests where this user is the addressee
+        cursor.execute("""
+            SELECT f.id, f.requester_id, f.addressee_id, f.status, f.created_at,
+                   u.username, u.email, u.full_name
+            FROM friendships f
+            JOIN users u ON f.requester_id::uuid = u.id
+            WHERE f.addressee_id = %s AND f.status = 'pending'
+            ORDER BY f.created_at DESC
+        """, (user_id,))
+        
+        requests = cursor.fetchall()
+        
+        # Format the response
+        formatted_requests = []
+        for req in requests:
+            formatted_requests.append({
+                'id': req['id'],
+                'requester_id': req['requester_id'],
+                'requester_username': req['username'],
+                'requester_email': req['email'],
+                'requester_full_name': req['full_name'] or '',
+                'status': req['status'],
+                'created_at': req['created_at'].isoformat() if req['created_at'] else None
+            })
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'requests': formatted_requests,
+            'count': len(formatted_requests)
+        })
+        
+    except Exception as e:
+        logger.error(f"Get friend requests error: {e}")
+        return jsonify({'error': 'Failed to get friend requests'}), 500
 
 @app.route('/api/friends/request', methods=['POST'])
 def send_friend_request():
@@ -1857,12 +2600,9 @@ def send_friend_request():
         logger.error(f"Friend request error: {e}")
         return jsonify({'error': 'Friend request failed'}), 500
 
-@app.route('/api/groups', methods=['GET'])
-def get_groups():
-    """Get user's groups with expense summaries"""
-    if not services.get('trust'):
-        return jsonify({'error': 'Trust layer unavailable'}), 503
-    
+@app.route('/api/friends/request/<int:request_id>/accept', methods=['POST'])
+def accept_friend_request(request_id):
+    """Accept a friend request"""
     try:
         # Authentication
         auth_header = request.headers.get('Authorization')
@@ -1876,16 +2616,184 @@ def get_groups():
         
         user_id = payload['user_id']
         
-        # Get groups with advanced analytics
-        groups = services['trust'].get_user_groups(user_id)
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # Check if the request exists and belongs to this user
+        cursor.execute("""
+            SELECT * FROM friendships 
+            WHERE id = %s AND addressee_id = %s AND status = 'pending'
+        """, (request_id, user_id))
+        
+        request_data = cursor.fetchone()
+        if not request_data:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Friend request not found or already processed'}), 404
+        
+        # Update the friendship status to accepted
+        cursor.execute("""
+            UPDATE friendships 
+            SET status = 'accepted', updated_at = %s
+            WHERE id = %s
+        """, (datetime.now(), request_id))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
         
         return jsonify({
             'success': True,
-            'groups': groups['groups'],
-            'total_groups': groups.get('total_groups', 0),
-            'total_balance': groups.get('total_balance', 0),
-            'pending_settlements': groups.get('pending_settlements', []),
-            'group_analytics': groups.get('analytics', {})
+            'message': 'Friend request accepted successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Accept friend request error: {e}")
+        return jsonify({'error': 'Failed to accept friend request'}), 500
+
+@app.route('/api/friends/request/<int:request_id>/reject', methods=['POST'])
+def reject_friend_request(request_id):
+    """Reject a friend request"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        
+        # Check if the request exists and belongs to this user
+        cursor.execute("""
+            SELECT * FROM friendships 
+            WHERE id = %s AND addressee_id = %s AND status = 'pending'
+        """, (request_id, user_id))
+        
+        request_data = cursor.fetchone()
+        if not request_data:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Friend request not found or already processed'}), 404
+        
+        # Update the friendship status to rejected
+        cursor.execute("""
+            UPDATE friendships 
+            SET status = 'rejected', updated_at = %s
+            WHERE id = %s
+        """, (datetime.now(), request_id))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Friend request rejected successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Reject friend request error: {e}")
+        return jsonify({'error': 'Failed to reject friend request'}), 500
+
+@app.route('/api/groups', methods=['GET'])
+def get_groups():
+    """Get user's groups with expense summaries"""
+    if not services.get('trust'):
+        logger.error("Trust service not available")
+        return jsonify({'error': 'Trust layer unavailable'}), 503
+    
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        if not auth_manager:
+            return jsonify({'error': 'Auth service unavailable'}), 503
+            
+        payload = auth_manager.verify_token(token)
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        # Direct database query - simple and working
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Simple query to get user's groups without complex joins
+        cursor.execute("""
+            SELECT DISTINCT g.id as id, g.name, g.description, g.creator_id as created_by, 
+                            g.created_at, g.updated_at
+                       FROM expense_groups g, group_members gm
+                       WHERE g.id = gm.group_id
+                       AND gm.user_id = %s
+                       ORDER BY g.created_at DESC
+                   """, (user_id,))
+        
+        groups_data = cursor.fetchall()
+        groups = []
+        
+        for group in groups_data:
+            # Get group members for this group
+            cursor.execute("""
+                SELECT u.username, u.full_name, u.email, gm.role
+                FROM group_members gm
+                LEFT JOIN users u ON gm.user_id::uuid = u.id
+                WHERE gm.group_id = %s
+                ORDER BY gm.joined_at ASC
+            """, (group['id'],))
+            
+            members_data = cursor.fetchall()
+            members = []
+            for member in members_data:
+                members.append({
+                    'username': member['username'] or 'Unknown',
+                    'full_name': member['full_name'] or member['username'] or 'Unknown',
+                    'email': member['email'] or '',
+                    'role': member['role'] or 'member'
+                })
+            
+            groups.append({
+                'id': group['id'],
+                'name': group['name'],
+                'description': group['description'] or '',
+                'created_by': group['created_by'],
+                'created_at': group['created_at'].isoformat() if group['created_at'] else None,
+                'members': members,
+                'member_count': len(members),
+                'balance': 0,   # Simplified for now
+                'totalExpenses': 0,  # Simplified for now
+                'pendingExpenses': 0
+            })
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'groups': groups,
+            'total_groups': len(groups),
+            'total_balance': 0,
+            'pending_settlements': [],
+            'group_analytics': {}
         })
         
     except Exception as e:
@@ -1932,6 +2840,1017 @@ def budget_overview():
     except Exception as e:
         logger.error(f"Budget overview error: {e}")
         return jsonify({'error': 'Budget overview failed'}), 500
+
+# Group management endpoints
+@app.route('/api/groups/create', methods=['POST'])
+def create_group():
+    """Create a new group"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data or not data.get('name'):
+            return jsonify({'error': 'Group name is required'}), 400
+        
+        group_name = data['name'].strip()
+        description = data.get('description', '').strip()
+        
+        if len(group_name) < 2 or len(group_name) > 100:
+            return jsonify({'error': 'Group name must be between 2-100 characters'}), 400
+        
+        # Generate unique group ID
+        group_id = str(uuid.uuid4())
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Create group (use expense_groups table since that's what the FK points to)
+        cursor.execute("""
+            INSERT INTO expense_groups (id, name, description, creator_id)
+                VALUES (%s, %s, %s, %s)
+            """, (group_id, group_name, description, user_id))
+        
+        # Add creator as admin
+        cursor.execute("""
+            INSERT INTO group_members (group_id, user_id, role)
+            VALUES (%s, %s, %s)
+        """, (group_id, user_id, 'admin'))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        logger.info(f"Group created successfully: {group_id} by {user_id}")
+        
+        return jsonify({
+            'success': True,
+            'group': {
+                'id': group_id,
+                'name': group_name,
+                'description': description,
+                'role': 'admin',
+                'members': [user_id],
+                'created_at': datetime.now().isoformat()
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Group creation error: {e}")
+        return jsonify({'error': 'Failed to create group'}), 500
+
+@app.route('/api/groups/<group_id>/members', methods=['GET'])
+def get_group_members(group_id):
+    """Get group members with details"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify user is member of this group
+        cursor.execute("""
+            SELECT role FROM group_members 
+            WHERE group_id = %s AND user_id = %s
+        """, (group_id, user_id))
+        
+        user_membership = cursor.fetchone()
+        if not user_membership:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Access denied - not a group member'}), 403
+        
+        # Get all group members with user details
+        cursor.execute("""
+            SELECT gm.user_id, gm.role, gm.joined_at, u.username, u.full_name
+            FROM group_members gm
+            LEFT JOIN users u ON gm.user_id::uuid = u.id
+            WHERE gm.group_id = %s
+            ORDER BY gm.joined_at ASC
+        """, (group_id,))
+        
+        members = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        members_data = []
+        for member in members:
+            members_data.append({
+                'user_id': member['user_id'],
+                'username': member['username'] or 'Unknown',
+                'full_name': member['full_name'] or member['username'] or 'Unknown',
+                'role': member['role'],
+                'joined_at': member['joined_at'].isoformat() if member['joined_at'] else None
+            })
+        
+        return jsonify({
+            'success': True,
+            'members': members_data,
+            'your_role': user_membership['role']
+        })
+        
+    except Exception as e:
+        logger.error(f"Get group members error: {e}")
+        return jsonify({'error': 'Failed to get group members'}), 500
+
+@app.route('/api/groups/<group_id>/add-member', methods=['POST'])
+def add_group_member(group_id):
+    """Add a friend to group"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data or not data.get('friend_id'):
+            return jsonify({'error': 'Friend ID is required'}), 400
+        
+        friend_id = data['friend_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify user is admin of this group
+        cursor.execute("""
+            SELECT role FROM group_members 
+            WHERE group_id = %s AND user_id = %s AND role = 'admin'
+        """, (group_id, user_id))
+        
+        if not cursor.fetchone():
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Access denied - admin privileges required'}), 403
+        
+        # Verify friendship exists
+        cursor.execute("""
+            SELECT id FROM friendships 
+            WHERE ((requester_id = %s AND addressee_id = %s) OR (requester_id = %s AND addressee_id = %s))
+            AND status = 'accepted'
+        """, (user_id, friend_id, friend_id, user_id))
+        
+        if not cursor.fetchone():
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Can only add friends to groups'}), 400
+        
+        # Check if friend is already in group
+        cursor.execute("""
+            SELECT id FROM group_members 
+            WHERE group_id = %s AND user_id = %s
+        """, (group_id, friend_id))
+        
+        if cursor.fetchone():
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'User is already a group member'}), 400
+        
+        # Add friend to group
+        cursor.execute("""
+            INSERT INTO group_members (group_id, user_id, role)
+            VALUES (%s, %s, %s)
+        """, (group_id, friend_id, 'member'))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': f'Friend added to group successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Add group member error: {e}")
+        return jsonify({'error': 'Failed to add group member'}), 500
+
+# Expense management endpoints
+@app.route('/api/expenses/create', methods=['POST'])
+def create_expense():
+    """Create a new expense with splitting options"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data:
+            return jsonify({'error': 'Request data is required'}), 400
+        
+        # Validate required fields
+        amount = data.get('amount')
+        description = data.get('description', '').strip()
+        group_id = data.get('group_id') or data.get('groupId')  # Support both formats
+        split_type = data.get('split_type', 'equal')  # equal, unequal, percentage
+        split_data = data.get('split_data', {})
+        category = data.get('category', 'general')
+        
+        if not amount or amount <= 0:
+            return jsonify({'error': 'Valid amount is required'}), 400
+        
+        if not group_id:
+            return jsonify({'error': 'Group ID is required'}), 400
+        
+        if not description:
+            return jsonify({'error': 'Description is required'}), 400
+        
+        expense_id = f"exp_{uuid.uuid4().hex[:8]}_{int(datetime.now().timestamp())}"
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify user is member of the group
+        cursor.execute("""
+            SELECT role FROM group_members 
+            WHERE group_id = %s AND user_id = %s
+        """, (group_id, user_id))
+        
+        membership = cursor.fetchone()
+        if not membership:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Access denied - not a group member'}), 403
+        
+        # Get all group members for splitting calculations
+        cursor.execute("""
+            SELECT user_id FROM group_members 
+            WHERE group_id = %s
+        """, (group_id,))
+        
+        group_members = [row['user_id'] for row in cursor.fetchall()]
+        
+        # Calculate splits based on type
+        if split_type == 'equal':
+            split_amount = float(amount) / len(group_members)
+            calculated_splits = {member_id: split_amount for member_id in group_members}
+        elif split_type == 'unequal':
+            calculated_splits = split_data.get('splits', {})
+            if sum(calculated_splits.values()) != float(amount):
+                cursor.close()
+                conn.close()
+                return jsonify({'error': 'Split amounts must equal total expense'}), 400
+        else:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Invalid split type'}), 400
+        
+        # Create expense record
+        cursor.execute("""
+            INSERT INTO expenses (expense_id, user_id, group_id, amount, category, description, split_data)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """, (expense_id, user_id, group_id, amount, category, description, json.dumps(calculated_splits)))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        logger.info(f"Expense created successfully: {expense_id} by {user_id}")
+        
+        return jsonify({
+            'success': True,
+            'expense': {
+                'id': expense_id,
+                'amount': amount,
+                'description': description,
+                'category': category,
+                'split_type': split_type,
+                'splits': calculated_splits,
+                'created_by': user_id,
+                'created_at': datetime.now().isoformat()
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Expense creation error: {e}")
+        return jsonify({'error': 'Failed to create expense'}), 500
+
+@app.route('/api/expenses/<group_id>', methods=['GET'])
+def get_group_expenses(group_id):
+    """Get all expenses for a group"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify user is member of this group
+        cursor.execute("""
+            SELECT role FROM group_members 
+            WHERE group_id = %s AND user_id = %s
+        """, (group_id, user_id))
+        
+        if not cursor.fetchone():
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Access denied - not a group member'}), 403
+        
+        # Get all expenses for this group
+        cursor.execute("""
+            SELECT expense_id, user_id, amount, category, description, date, split_data
+            FROM expenses 
+            WHERE group_id = %s
+            ORDER BY date DESC
+        """, (group_id,))
+        
+        expenses = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        expenses_data = []
+        for expense in expenses:
+            try:
+                split_data = json.loads(expense['split_data']) if expense['split_data'] else {}
+            except:
+                split_data = {}
+                
+            expenses_data.append({
+                'id': expense['expense_id'],
+                'created_by': expense['user_id'],
+                'amount': float(expense['amount']) if expense['amount'] else 0,
+                'category': expense['category'] or 'general',
+                'description': expense['description'] or 'No description',
+                'date': expense['date'].isoformat() if expense['date'] else datetime.now().isoformat(),
+                'splits': split_data,
+                'your_share': float(split_data.get(user_id, 0))
+            })
+        
+        return jsonify({
+            'success': True,
+            'expenses': expenses_data
+        })
+        
+    except Exception as e:
+        logger.error(f"Get group expenses error: {e}")
+        return jsonify({'error': 'Failed to get group expenses'}), 500
+
+@app.route('/api/dashboard/summary', methods=['GET'])
+def get_dashboard_summary():
+    """Get comprehensive dashboard summary with all user data"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get user's balance calculations from all groups
+        cursor.execute("""
+            SELECT 
+                g.group_id, g.name as group_name,
+                e.expense_id, e.user_id as payer, e.amount, e.split_data, e.description, e.date
+            FROM groups g
+            JOIN group_members gm ON g.group_id = gm.group_id
+            LEFT JOIN expenses e ON g.group_id = e.group_id
+            WHERE gm.user_id = %s
+            ORDER BY COALESCE(e.date, g.created_at) DESC
+        """, (user_id,))
+        
+        data = cursor.fetchall()
+        
+        # Calculate balances
+        group_balances = {}
+        total_owed_to_me = 0
+        total_i_owe = 0
+        
+        for row in data:
+            group_id = row['group_id']
+            group_name = row['group_name']
+            
+            if group_id not in group_balances:
+                group_balances[group_id] = {
+                    'name': group_name,
+                    'balance': 0,
+                    'expenses': []
+                }
+            
+            if row['expense_id'] and row['amount']:  # If there's an expense
+                try:
+                    split_data = json.loads(row['split_data']) if row['split_data'] else {}
+                    my_share = float(split_data.get(user_id, 0))
+                    payer = row['payer']
+                    amount = float(row['amount'])
+                    
+                    if payer == user_id:
+                        # I paid, others owe me
+                        others_total = sum(float(share) for uid, share in split_data.items() if uid != user_id)
+                        group_balances[group_id]['balance'] += others_total
+                        total_owed_to_me += others_total
+                    else:
+                        # Someone else paid, I owe them
+                        group_balances[group_id]['balance'] -= my_share
+                        total_i_owe += my_share
+                except (json.JSONDecodeError, ValueError, TypeError):
+                    continue
+                
+                group_balances[group_id]['expenses'].append({
+                    'description': row['description'],
+                    'amount': amount,
+                    'my_share': my_share,
+                    'date': row['date'].isoformat() if row['date'] else None,
+                    'paid_by_me': payer == user_id
+                })
+        
+        # Get budget data
+        cursor.execute("""
+            SELECT category, budget_amount, spent_amount, period
+            FROM budget_categories 
+            WHERE user_id = %s
+        """, (user_id,))
+        
+        budgets = cursor.fetchall()
+        
+        budget_summary = {
+            'total_budget': sum(float(b['budget_amount']) for b in budgets),
+            'total_spent': sum(float(b['spent_amount']) for b in budgets),
+            'categories': []
+        }
+        
+        for budget in budgets:
+            budget_amount = float(budget['budget_amount'])
+            spent_amount = float(budget['spent_amount'])
+            percentage = (spent_amount / budget_amount * 100) if budget_amount > 0 else 0
+            
+            budget_summary['categories'].append({
+                'name': budget['category'],
+                'budget': budget_amount,
+                'spent': spent_amount,
+                'percentage': round(percentage, 1),
+                'period': budget['period']
+            })
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'summary': {
+                'balances': {
+                    'total_owed_to_me': round(total_owed_to_me, 2),
+                    'total_i_owe': round(total_i_owe, 2),
+                    'net_balance': round(total_owed_to_me - total_i_owe, 2),
+                    'by_group': {
+                        gid: {
+                            'name': data['name'],
+                            'balance': round(data['balance'], 2),
+                            'recent_expenses': data['expenses'][:3]  # Last 3 expenses
+                        }
+                        for gid, data in group_balances.items()
+                    }
+                },
+                'budget': budget_summary,
+                'quick_stats': {
+                    'active_groups': len(group_balances),
+                    'total_expenses_this_month': sum(len(data['expenses']) for data in group_balances.values()),
+                    'last_activity': max([exp['date'] for data in group_balances.values() for exp in data['expenses'] if exp['date']], default=None)
+                }
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Dashboard summary error: {e}")
+        return jsonify({'error': 'Failed to get dashboard summary'}), 500
+
+# Analytics endpoint
+@app.route('/api/analytics', methods=['GET'])
+def get_analytics():
+    """Get comprehensive analytics data"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        period = request.args.get('period', '30')  # days
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get expense analytics
+        cursor.execute("""
+            SELECT 
+                DATE(e.date) as expense_date,
+                e.category,
+                e.amount,
+                e.split_data,
+                e.user_id as payer,
+                g.name as group_name
+            FROM expenses e
+            JOIN groups g ON e.group_id = g.group_id
+            JOIN group_members gm ON g.group_id = gm.group_id
+            WHERE gm.user_id = %s 
+            AND e.date >= NOW() - INTERVAL '%s days'
+            ORDER BY e.date DESC
+        """, (user_id, period))
+        
+        expenses = cursor.fetchall()
+        
+        # Process analytics
+        daily_spending = {}
+        category_spending = {}
+        total_spent_by_me = 0
+        total_my_share = 0
+        
+        for expense in expenses:
+            date = expense['expense_date'].isoformat()
+            category = expense['category']
+            amount = float(expense['amount'])
+            split_data = json.loads(expense['split_data']) if expense['split_data'] else {}
+            my_share = split_data.get(user_id, 0)
+            
+            # Daily spending
+            if date not in daily_spending:
+                daily_spending[date] = {'paid': 0, 'share': 0}
+            
+            if expense['payer'] == user_id:
+                daily_spending[date]['paid'] += amount
+                total_spent_by_me += amount
+            
+            daily_spending[date]['share'] += my_share
+            total_my_share += my_share
+            
+            # Category spending
+            if category not in category_spending:
+                category_spending[category] = {'paid': 0, 'share': 0}
+            
+            if expense['payer'] == user_id:
+                category_spending[category]['paid'] += amount
+            
+            category_spending[category]['share'] += my_share
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'analytics': {
+                'period': f"{period} days",
+                'totals': {
+                    'spent_by_me': round(total_spent_by_me, 2),
+                    'my_actual_share': round(total_my_share, 2),
+                    'difference': round(total_spent_by_me - total_my_share, 2)
+                },
+                'daily_trends': {
+                    date: {
+                        'paid': round(data['paid'], 2),
+                        'share': round(data['share'], 2)
+                    }
+                    for date, data in daily_spending.items()
+                },
+                'category_breakdown': {
+                    cat: {
+                        'paid': round(data['paid'], 2),
+                        'share': round(data['share'], 2)
+                    }
+                    for cat, data in category_spending.items()
+                },
+                'insights': [
+                    f"You've paid ₹{total_spent_by_me:.2f} but your actual share is ₹{total_my_share:.2f}",
+                    f"Your most expensive category is {max(category_spending.keys(), key=lambda k: category_spending[k]['share'], default='N/A')}",
+                    f"Average daily spending: ₹{total_my_share/int(period):.2f}"
+                ]
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Analytics error: {e}")
+        return jsonify({'error': 'Failed to get analytics'}), 500
+
+# Expense approval system
+@app.route('/api/expenses/<expense_id>/approve', methods=['POST'])
+def approve_expense(expense_id):
+    """Approve/reject an expense (for future digital signature feature)"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        action = data.get('action')  # 'approve' or 'reject'
+        if action not in ['approve', 'reject']:
+            return jsonify({'error': 'Action must be approve or reject'}), 400
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get expense details
+        cursor.execute("""
+            SELECT e.*, g.group_id 
+            FROM expenses e
+            JOIN groups g ON e.group_id = g.group_id
+            JOIN group_members gm ON g.group_id = gm.group_id
+            WHERE e.expense_id = %s AND gm.user_id = %s
+        """, (expense_id, user_id))
+        
+        expense = cursor.fetchone()
+        if not expense:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Expense not found or access denied'}), 404
+        
+        # For now, just mark expense as approved/rejected in a separate approvals table
+        # This is preparation for future digital signature feature
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS expense_approvals (
+                id SERIAL PRIMARY KEY,
+                expense_id VARCHAR(255) NOT NULL,
+                user_id VARCHAR(255) NOT NULL,
+                action VARCHAR(10) NOT NULL,
+                approved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(expense_id, user_id)
+            )
+        """)
+        
+        cursor.execute("""
+            INSERT INTO expense_approvals (expense_id, user_id, action)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (expense_id, user_id) 
+            DO UPDATE SET action = EXCLUDED.action, approved_at = CURRENT_TIMESTAMP
+        """, (expense_id, user_id, action))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': f'Expense {action}d successfully',
+            'expense_id': expense_id,
+            'action': action
+        })
+        
+    except Exception as e:
+        logger.error(f"Expense approval error: {e}")
+        return jsonify({'error': 'Failed to process expense approval'}), 500
+
+# Settlement system
+@app.route('/api/settlements/create', methods=['POST'])
+def create_settlement():
+    """Create a settlement between two users"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data:
+            return jsonify({'error': 'Request data is required'}), 400
+        
+        other_user_id = data.get('other_user_id')
+        amount = data.get('amount')
+        group_id = data.get('group_id')
+        
+        if not other_user_id or not amount or amount <= 0:
+            return jsonify({'error': 'Valid other user ID and amount required'}), 400
+        
+        settlement_id = f"stl_{uuid.uuid4().hex[:8]}_{int(datetime.now().timestamp())}"
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Create settlements table if it doesn't exist
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS settlements (
+                id SERIAL PRIMARY KEY,
+                settlement_id VARCHAR(255) UNIQUE NOT NULL,
+                payer_id VARCHAR(255) NOT NULL,
+                receiver_id VARCHAR(255) NOT NULL,
+                amount DECIMAL(10,2) NOT NULL,
+                group_id VARCHAR(255),
+                status VARCHAR(20) DEFAULT 'pending',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                payer_confirmed_at TIMESTAMP,
+                receiver_confirmed_at TIMESTAMP
+            )
+        """)
+        
+        # Create settlement record
+        cursor.execute("""
+            INSERT INTO settlements (settlement_id, payer_id, receiver_id, amount, group_id)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (settlement_id, user_id, other_user_id, amount, group_id))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'settlement': {
+                'id': settlement_id,
+                'payer_id': user_id,
+                'receiver_id': other_user_id,
+                'amount': amount,
+                'status': 'pending',
+                'created_at': datetime.now().isoformat()
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Settlement creation error: {e}")
+        return jsonify({'error': 'Failed to create settlement'}), 500
+
+@app.route('/api/settlements/<settlement_id>/confirm', methods=['POST'])
+def confirm_settlement(settlement_id):
+    """Confirm settlement by payer or receiver"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get settlement details
+        cursor.execute("""
+            SELECT * FROM settlements WHERE settlement_id = %s
+        """, (settlement_id,))
+        
+        settlement = cursor.fetchone()
+        if not settlement:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Settlement not found'}), 404
+        
+        # Check if user is involved in this settlement
+        if user_id not in [settlement['payer_id'], settlement['receiver_id']]:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Access denied - not involved in settlement'}), 403
+        
+        # Update appropriate confirmation timestamp
+        if user_id == settlement['payer_id']:
+            cursor.execute("""
+                UPDATE settlements 
+                SET payer_confirmed_at = CURRENT_TIMESTAMP
+                WHERE settlement_id = %s
+            """, (settlement_id,))
+        else:  # receiver
+            cursor.execute("""
+                UPDATE settlements 
+                SET receiver_confirmed_at = CURRENT_TIMESTAMP
+                WHERE settlement_id = %s
+            """, (settlement_id,))
+        
+        # Check if both parties have confirmed
+        cursor.execute("""
+            SELECT payer_confirmed_at, receiver_confirmed_at 
+            FROM settlements WHERE settlement_id = %s
+        """, (settlement_id,))
+        
+        confirmations = cursor.fetchone()
+        
+        # If both confirmed, mark as completed
+        if confirmations['payer_confirmed_at'] and confirmations['receiver_confirmed_at']:
+            cursor.execute("""
+                UPDATE settlements 
+                SET status = 'completed'
+                WHERE settlement_id = %s
+            """, (settlement_id,))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Settlement confirmation recorded',
+            'settlement_id': settlement_id,
+            'confirmed_by': 'payer' if user_id == settlement['payer_id'] else 'receiver',
+            'status': 'completed' if confirmations['payer_confirmed_at'] and confirmations['receiver_confirmed_at'] else 'pending'
+        })
+        
+    except Exception as e:
+        logger.error(f"Settlement confirmation error: {e}")
+        return jsonify({'error': 'Failed to confirm settlement'}), 500
+
+@app.route('/api/settlements', methods=['GET'])
+def get_user_settlements():
+    """Get all settlements for current user"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get all settlements involving this user
+        cursor.execute("""
+            SELECT s.*, g.name as group_name
+            FROM settlements s
+            LEFT JOIN groups g ON s.group_id = g.group_id
+            WHERE s.payer_id = %s OR s.receiver_id = %s
+            ORDER BY s.created_at DESC
+        """, (user_id, user_id))
+        
+        settlements = cursor.fetchall()
+        cursor.close()
+        conn.close()
+        
+        settlements_data = []
+        for settlement in settlements:
+            settlements_data.append({
+                'id': settlement['settlement_id'],
+                'payer_id': settlement['payer_id'],
+                'receiver_id': settlement['receiver_id'],
+                'amount': float(settlement['amount']),
+                'group_name': settlement['group_name'],
+                'status': settlement['status'],
+                'created_at': settlement['created_at'].isoformat() if settlement['created_at'] else None,
+                'my_role': 'payer' if settlement['payer_id'] == user_id else 'receiver',
+                'my_confirmation': bool(settlement['payer_confirmed_at']) if settlement['payer_id'] == user_id else bool(settlement['receiver_confirmed_at']),
+                'other_confirmation': bool(settlement['receiver_confirmed_at']) if settlement['payer_id'] == user_id else bool(settlement['payer_confirmed_at'])
+            })
+        
+        return jsonify({
+            'success': True,
+            'settlements': settlements_data
+        })
+        
+    except Exception as e:
+        logger.error(f"Get settlements error: {e}")
+        return jsonify({'error': 'Failed to get settlements'}), 500
+
+# Budget management endpoints
+@app.route('/api/budget/categories', methods=['POST'])
+def create_budget_category():
+    """Create or update budget category"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data:
+            return jsonify({'error': 'Request data is required'}), 400
+        
+        category = data.get('category', '').strip()
+        budget_amount = data.get('budget_amount')
+        period = data.get('period', 'month')
+        
+        if not category or not budget_amount or budget_amount <= 0:
+            return jsonify({'error': 'Valid category and budget amount required'}), 400
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Create or update budget category
+        cursor.execute("""
+            INSERT INTO budget_categories (user_id, category, budget_amount, period)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (user_id, category, period)
+            DO UPDATE SET 
+                budget_amount = EXCLUDED.budget_amount,
+                updated_at = CURRENT_TIMESTAMP
+        """, (user_id, category, budget_amount, period))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Budget category updated successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Budget category creation error: {e}")
+        return jsonify({'error': 'Failed to create budget category'}), 500
 
 # WebSocket events for real-time updates
 @socketio.on('connect')

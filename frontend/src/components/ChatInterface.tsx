@@ -46,6 +46,9 @@ What would you like to do today?`,
   ]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [recognition, setRecognition] = useState<SpeechRecognition | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -55,6 +58,41 @@ What would you like to do today?`,
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  useEffect(() => {
+    // Initialize speech recognition
+    if ('webkitSpeechRecognition' in window) {
+      const speechRecognition = new (window as any).webkitSpeechRecognition();
+      speechRecognition.continuous = false;
+      speechRecognition.interimResults = false;
+      speechRecognition.lang = 'en-US';
+
+      speechRecognition.onstart = () => {
+        setIsListening(true);
+        setIsRecording(true);
+      };
+
+      speechRecognition.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setInputValue(transcript);
+        setIsListening(false);
+        setIsRecording(false);
+      };
+
+      speechRecognition.onerror = (event: any) => {
+        console.error('Speech recognition error:', event.error);
+        setIsListening(false);
+        setIsRecording(false);
+      };
+
+      speechRecognition.onend = () => {
+        setIsListening(false);
+        setIsRecording(false);
+      };
+
+      setRecognition(speechRecognition);
+    }
+  }, []);
 
   const sendMessage = async (messageText: string) => {
     if (!messageText.trim()) return;
@@ -112,6 +150,87 @@ What would you like to do today?`,
 
   const handleSuggestionClick = (suggestion: string) => {
     sendMessage(suggestion);
+  };
+
+  const startVoiceRecording = () => {
+    if (recognition && !isRecording) {
+      recognition.start();
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (recognition && isRecording) {
+      recognition.stop();
+    }
+  };
+
+  const toggleVoiceRecording = () => {
+    if (isRecording) {
+      stopVoiceRecording();
+    } else {
+      startVoiceRecording();
+    }
+  };
+
+  // Text-to-speech function
+  const speakText = (text: string) => {
+    if ('speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 0.9;
+      utterance.pitch = 1;
+      utterance.volume = 0.8;
+      window.speechSynthesis.speak(utterance);
+    }
+  };
+
+  // Enhanced send message with voice support
+  const sendVoiceMessage = async (audioBlob: Blob) => {
+    setIsLoading(true);
+    
+    try {
+      const formData = new FormData();
+      formData.append('audio', audioBlob, 'voice-message.webm');
+      
+      const response = await fetch('/api/conversation/voice', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+        },
+        body: formData
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        
+        // Add transcribed user message
+        const userMessage: Message = {
+          id: Date.now().toString(),
+          sender: 'user',
+          message: data.transcript || 'Voice message',
+          timestamp: new Date().toISOString()
+        };
+        setMessages(prev => [...prev, userMessage]);
+
+        // Add AI response
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          sender: 'assistant',
+          message: data.response || 'I heard your voice message!',
+          timestamp: new Date().toISOString(),
+          suggestions: data.suggestions
+        };
+        setMessages(prev => [...prev, assistantMessage]);
+
+        // Speak the response
+        if (data.response) {
+          speakText(data.response);
+        }
+      }
+    } catch (error) {
+      console.error('Voice message error:', error);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -247,23 +366,68 @@ What would you like to do today?`,
         backgroundColor: '#1a1a1a',
         borderTop: '1px solid #333'
       }}>
+        {/* Voice Listening Indicator */}
+        {isListening && (
+          <div style={{
+            backgroundColor: '#ff4444',
+            color: '#fff',
+            padding: '8px 16px',
+            borderRadius: '6px',
+            marginBottom: '10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontSize: '14px'
+          }}>
+            <div style={{
+              width: '8px',
+              height: '8px',
+              backgroundColor: '#fff',
+              borderRadius: '50%',
+              animation: 'pulse 1s infinite'
+            }}></div>
+            Listening... Speak now
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} style={{ display: 'flex', gap: '10px' }}>
           <input
             type="text"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
-            placeholder="Type your message... (e.g., 'Order biryani' or 'Check my spending')"
-            disabled={isLoading}
+            placeholder={isListening ? "Listening..." : "Type your message... (e.g., 'Order biryani' or 'Check my spending')"}
+            disabled={isLoading || isListening}
             style={{
               flex: 1,
               padding: '12px 16px',
-              backgroundColor: '#0a0a0a',
-              border: '1px solid #333',
+              backgroundColor: isListening ? '#333' : '#0a0a0a',
+              border: `1px solid ${isListening ? '#00d4aa' : '#333'}`,
               borderRadius: '8px',
               color: '#fff',
               fontSize: '14px'
             }}
           />
+          <button
+            type="button"
+            onClick={toggleVoiceRecording}
+            disabled={isLoading}
+            style={{
+              padding: '12px',
+              backgroundColor: isRecording ? '#ff4444' : '#00d4aa',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '8px',
+              cursor: isLoading ? 'not-allowed' : 'pointer',
+              fontSize: '18px',
+              minWidth: '48px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+            title={isRecording ? 'Stop recording' : 'Start voice recording'}
+          >
+            {isRecording ? '🛑' : '🎤'}
+          </button>
           <button
             type="submit"
             disabled={isLoading || !inputValue.trim()}
@@ -324,6 +488,10 @@ What would you like to do today?`,
         @keyframes spin {
           0% { transform: rotate(0deg); }
           100% { transform: rotate(360deg); }
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.3; }
         }
       `}</style>
     </div>

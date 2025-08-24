@@ -30,7 +30,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
   const fetchBudgetData = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/budget/overview', {
+      const response = await fetch(`/api/budget/overview?period=${selectedPeriod}`, {
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${localStorage.getItem('access_token')}`
@@ -40,13 +40,48 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
       const data = await response.json();
 
       if (data.success) {
-        setBudgetData(data.overview);
+        // Transform backend data to match component interface
+        const transformedData = {
+          totalSpent: data.overview?.total_spent || 0,
+          monthlyBudget: data.overview?.monthly_budget || 5000, // Default budget
+          remaining: data.overview?.monthly_budget ? (data.overview.monthly_budget - data.overview.total_spent) : 0,
+          categories: data.categories?.map((cat: any) => ({
+            name: cat.category || cat.name,
+            spent: cat.spent_amount || cat.spent || 0,
+            budget: cat.budget_amount || cat.budget || 1000,
+            percentage: cat.percentage || ((cat.spent_amount / cat.budget_amount) * 100) || 0
+          })) || []
+        };
+
+        // Add some default categories if none exist
+        if (transformedData.categories.length === 0) {
+          transformedData.categories = [
+            { name: 'Food', spent: 0, budget: 2000, percentage: 0 },
+            { name: 'Transportation', spent: 0, budget: 1000, percentage: 0 },
+            { name: 'Entertainment', spent: 0, budget: 800, percentage: 0 },
+            { name: 'Shopping', spent: 0, budget: 1200, percentage: 0 }
+          ];
+        }
+
+        setBudgetData(transformedData);
       } else {
         console.error('Failed to fetch budget data:', data.error);
         setBudgetData(null);
       }
     } catch (error) {
       console.error('Failed to fetch budget data:', error);
+      // Set default data if API fails
+      setBudgetData({
+        totalSpent: 0,
+        monthlyBudget: 5000,
+        remaining: 5000,
+        categories: [
+          { name: 'Food', spent: 0, budget: 2000, percentage: 0 },
+          { name: 'Transportation', spent: 0, budget: 1000, percentage: 0 },
+          { name: 'Entertainment', spent: 0, budget: 800, percentage: 0 },
+          { name: 'Shopping', spent: 0, budget: 1200, percentage: 0 }
+        ]
+      });
     } finally {
       setLoading(false);
     }

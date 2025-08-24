@@ -1,1 +1,358 @@
-import React, { useState } from 'react';\nimport {\n  AppBar,\n  Toolbar,\n  Typography,\n  IconButton,\n  Avatar,\n  Menu,\n  MenuItem,\n  Box,\n  Badge,\n  Tooltip,\n  Divider,\n} from '@mui/material';\nimport {\n  Menu as MenuIcon,\n  Notifications,\n  AccountCircle,\n  Settings,\n  ExitToApp,\n  Person,\n  Security,\n} from '@mui/icons-material';\nimport { User } from '../types';\n\ninterface NavbarProps {\n  user: User | null;\n  onMenuClick: () => void;\n  onLogout: () => void;\n}\n\nconst Navbar: React.FC<NavbarProps> = ({ user, onMenuClick, onLogout }) => {\n  const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);\n  const [notificationMenuAnchor, setNotificationMenuAnchor] = useState<null | HTMLElement>(null);\n\n  const handleProfileMenuOpen = (event: React.MouseEvent<HTMLElement>) => {\n    setProfileMenuAnchor(event.currentTarget);\n  };\n\n  const handleProfileMenuClose = () => {\n    setProfileMenuAnchor(null);\n  };\n\n  const handleNotificationMenuOpen = (event: React.MouseEvent<HTMLElement>) => {\n    setNotificationMenuAnchor(event.currentTarget);\n  };\n\n  const handleNotificationMenuClose = () => {\n    setNotificationMenuAnchor(null);\n  };\n\n  const handleProfileClick = () => {\n    handleProfileMenuClose();\n    window.location.href = '/profile';\n  };\n\n  const handleSettingsClick = () => {\n    handleProfileMenuClose();\n    window.location.href = '/settings';\n  };\n\n  const handleSecurityClick = () => {\n    handleProfileMenuClose();\n    window.location.href = '/security';\n  };\n\n  const handleLogoutClick = () => {\n    handleProfileMenuClose();\n    onLogout();\n  };\n\n  return (\n    <AppBar\n      position=\"static\"\n      color=\"transparent\"\n      elevation={0}\n      sx={{\n        borderBottom: '1px solid',\n        borderColor: 'divider',\n        bgcolor: 'background.paper',\n      }}\n    >\n      <Toolbar>\n        <IconButton\n          edge=\"start\"\n          color=\"inherit\"\n          aria-label=\"menu\"\n          onClick={onMenuClick}\n          sx={{ mr: 2, display: { sm: 'none' } }}\n        >\n          <MenuIcon />\n        </IconButton>\n\n        <Typography variant=\"h6\" component=\"div\" sx={{ flexGrow: 1, fontWeight: 600 }}>\n          Welcome back, {user?.firstName || user?.username || 'User'}!\n        </Typography>\n\n        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>\n          {/* Notifications */}\n          <Tooltip title=\"Notifications\">\n            <IconButton\n              color=\"inherit\"\n              onClick={handleNotificationMenuOpen}\n              aria-label=\"notifications\"\n            >\n              <Badge badgeContent={3} color=\"error\">\n                <Notifications />\n              </Badge>\n            </IconButton>\n          </Tooltip>\n\n          {/* Profile */}\n          <Tooltip title=\"Profile\">\n            <IconButton\n              onClick={handleProfileMenuOpen}\n              aria-label=\"profile\"\n              sx={{ ml: 1 }}\n            >\n              {user?.profileImage ? (\n                <Avatar\n                  src={user.profileImage}\n                  alt={user.firstName || user.username}\n                  sx={{ width: 32, height: 32 }}\n                />\n              ) : (\n                <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.main' }}>\n                  {(user?.firstName?.[0] || user?.username?.[0] || 'U').toUpperCase()}\n                </Avatar>\n              )}\n            </IconButton>\n          </Tooltip>\n        </Box>\n      </Toolbar>\n\n      {/* Notifications Menu */}\n      <Menu\n        anchorEl={notificationMenuAnchor}\n        open={Boolean(notificationMenuAnchor)}\n        onClose={handleNotificationMenuClose}\n        onClick={handleNotificationMenuClose}\n        PaperProps={{\n          elevation: 0,\n          sx: {\n            overflow: 'visible',\n            filter: 'drop-shadow(0px 2px 8px rgba(0,0,0,0.32))',\n            mt: 1.5,\n            minWidth: 300,\n            '& .MuiAvatar-root': {\n              width: 32,\n              height: 32,\n              ml: -0.5,\n              mr: 1,\n            },\n            '&:before': {\n              content: '\"\"',\n              display: 'block',\n              position: 'absolute',\n              top: 0,\n              right: 14,\n              width: 10,\n              height: 10,\n              bgcolor: 'background.paper',\n              transform: 'translateY(-50%) rotate(45deg)',\n              zIndex: 0,\n            },\n          },\n        }}\n        transformOrigin={{ horizontal: 'right', vertical: 'top' }}\n        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}\n      >\n        <Box sx={{ px: 2, py: 1 }}>\n          <Typography variant=\"h6\" sx={{ fontWeight: 600 }}>\n            Notifications\n          </Typography>\n        </Box>\n        <Divider />\n        <MenuItem>\n          <Box>\n            <Typography variant=\"body2\" sx={{ fontWeight: 600 }}>\n              Payment Successful\n            </Typography>\n            <Typography variant=\"caption\" color=\"text.secondary\">\n              Your food order payment of ₹450 was successful\n            </Typography>\n          </Box>\n        </MenuItem>\n        <MenuItem>\n          <Box>\n            <Typography variant=\"body2\" sx={{ fontWeight: 600 }}>\n              SETL Tokens Earned\n            </Typography>\n            <Typography variant=\"caption\" color=\"text.secondary\">\n              You earned 45 SETL tokens from your recent transactions\n            </Typography>\n          </Box>\n        </MenuItem>\n        <MenuItem>\n          <Box>\n            <Typography variant=\"body2\" sx={{ fontWeight: 600 }}>\n              Budget Alert\n            </Typography>\n            <Typography variant=\"caption\" color=\"text.secondary\">\n              You've spent 80% of your monthly food budget\n            </Typography>\n          </Box>\n        </MenuItem>\n        <Divider />\n        <MenuItem sx={{ justifyContent: 'center' }}>\n          <Typography variant=\"body2\" color=\"primary\" sx={{ fontWeight: 600 }}>\n            View All Notifications\n          </Typography>\n        </MenuItem>\n      </Menu>\n\n      {/* Profile Menu */}\n      <Menu\n        anchorEl={profileMenuAnchor}\n        open={Boolean(profileMenuAnchor)}\n        onClose={handleProfileMenuClose}\n        onClick={handleProfileMenuClose}\n        PaperProps={{\n          elevation: 0,\n          sx: {\n            overflow: 'visible',\n            filter: 'drop-shadow(0px 2px 8px rgba(0,0,0,0.32))',\n            mt: 1.5,\n            minWidth: 200,\n            '& .MuiAvatar-root': {\n              width: 32,\n              height: 32,\n              ml: -0.5,\n              mr: 1,\n            },\n            '&:before': {\n              content: '\"\"',\n              display: 'block',\n              position: 'absolute',\n              top: 0,\n              right: 14,\n              width: 10,\n              height: 10,\n              bgcolor: 'background.paper',\n              transform: 'translateY(-50%) rotate(45deg)',\n              zIndex: 0,\n            },\n          },\n        }}\n        transformOrigin={{ horizontal: 'right', vertical: 'top' }}\n        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}\n      >\n        <Box sx={{ px: 2, py: 1, borderBottom: 1, borderColor: 'divider' }}>\n          <Typography variant=\"subtitle1\" sx={{ fontWeight: 600 }}>\n            {user?.firstName && user?.lastName\n              ? `${user.firstName} ${user.lastName}`\n              : user?.username}\n          </Typography>\n          <Typography variant=\"body2\" color=\"text.secondary\">\n            {user?.email}\n          </Typography>\n          {user?.isPremium && (\n            <Typography variant=\"caption\" color=\"primary\" sx={{ fontWeight: 600 }}>\n              Premium Member\n            </Typography>\n          )}\n        </Box>\n        <MenuItem onClick={handleProfileClick}>\n          <Person sx={{ mr: 2 }} />\n          Profile\n        </MenuItem>\n        <MenuItem onClick={handleSettingsClick}>\n          <Settings sx={{ mr: 2 }} />\n          Settings\n        </MenuItem>\n        <MenuItem onClick={handleSecurityClick}>\n          <Security sx={{ mr: 2 }} />\n          Security\n        </MenuItem>\n        <Divider />\n        <MenuItem onClick={handleLogoutClick}>\n          <ExitToApp sx={{ mr: 2 }} />\n          Logout\n        </MenuItem>\n      </Menu>\n    </AppBar>\n  );\n};\n\nexport default Navbar;
+import React, { useState, useEffect } from 'react';
+import {
+  AppBar,
+  Toolbar,
+  Typography,
+  IconButton,
+  Avatar,
+  Menu,
+  MenuItem,
+  Box,
+  Badge,
+  Tooltip,
+  Divider,
+  Chip,
+} from '@mui/material';
+import {
+  Menu as MenuIcon,
+  Notifications,
+  AccountCircle,
+  Settings,
+  ExitToApp,
+  Person,
+  Security,
+} from '@mui/icons-material';
+import { User } from '../types';
+
+interface NavbarProps {
+  user: User | null;
+  onMenuClick: () => void;
+  onLogout: () => void;
+}
+
+interface BalanceData {
+  total_balance: number;
+  loading: boolean;
+}
+
+const Navbar: React.FC<NavbarProps> = ({ user, onMenuClick, onLogout }) => {
+  const [profileMenuAnchor, setProfileMenuAnchor] = useState<null | HTMLElement>(null);
+  const [notificationMenuAnchor, setNotificationMenuAnchor] = useState<null | HTMLElement>(null);
+  const [balanceData, setBalanceData] = useState<BalanceData>({
+    total_balance: 0,
+    loading: true
+  });
+
+  // Fetch balance data
+  useEffect(() => {
+    if (user) {
+      fetchBalanceData();
+    }
+  }, [user]);
+
+  const fetchBalanceData = async () => {
+    try {
+      const token = localStorage.getItem('access_token');
+      if (!token) return;
+
+      const response = await fetch('/api/groups', {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setBalanceData({
+          total_balance: data.total_balance || 0,
+          loading: false
+        });
+      }
+    } catch (error) {
+      console.error('Failed to fetch balance data:', error);
+      setBalanceData(prev => ({ ...prev, loading: false }));
+    }
+  };
+
+  const getBalanceColor = (balance: number) => {
+    if (balance > 0) return 'success'; // You are owed money
+    if (balance < 0) return 'error';   // You owe money
+    return 'default'; // Settled up
+  };
+
+  const getBalanceText = (balance: number) => {
+    if (balance > 0) return `+₹${balance.toFixed(2)} owed`;
+    if (balance < 0) return `₹${Math.abs(balance).toFixed(2)} owe`;
+    return 'Settled up';
+  };
+
+  const handleProfileMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setProfileMenuAnchor(event.currentTarget);
+  };
+
+  const handleProfileMenuClose = () => {
+    setProfileMenuAnchor(null);
+  };
+
+  const handleNotificationMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setNotificationMenuAnchor(event.currentTarget);
+  };
+
+  const handleNotificationMenuClose = () => {
+    setNotificationMenuAnchor(null);
+  };
+
+  const handleProfileClick = () => {
+    handleProfileMenuClose();
+    window.location.href = '/profile';
+  };
+
+  const handleSettingsClick = () => {
+    handleProfileMenuClose();
+    window.location.href = '/settings';
+  };
+
+  const handleSecurityClick = () => {
+    handleProfileMenuClose();
+    window.location.href = '/security';
+  };
+
+  const handleLogoutClick = () => {
+    handleProfileMenuClose();
+    onLogout();
+  };
+
+  return (
+    <AppBar
+      position="static"
+      color="transparent"
+      elevation={0}
+      sx={{
+        borderBottom: '1px solid',
+        borderColor: 'divider',
+        bgcolor: 'background.paper',
+      }}
+    >
+      <Toolbar>
+        <IconButton
+          edge="start"
+          color="inherit"
+          aria-label="menu"
+          onClick={onMenuClick}
+          sx={{ mr: 2, display: { sm: 'none' } }}
+        >
+          <MenuIcon />
+        </IconButton>
+
+        <Typography variant="h6" component="div" sx={{ flexGrow: 1, fontWeight: 600 }}>
+          Welcome back, {user?.firstName || user?.username || 'User'}!
+        </Typography>
+
+        {/* Balance Display */}
+        {user && !balanceData.loading && (
+          <Tooltip title="Overall balance across all groups">
+            <Chip
+              label={getBalanceText(balanceData.total_balance)}
+              color={getBalanceColor(balanceData.total_balance)}
+              variant="outlined"
+              size="small"
+              sx={{ 
+                mr: 2,
+                fontWeight: 600,
+                minWidth: '100px',
+              }}
+            />
+          </Tooltip>
+        )}
+
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          {/* Notifications */}
+          <Tooltip title="Notifications">
+            <IconButton
+              color="inherit"
+              onClick={handleNotificationMenuOpen}
+              aria-label="notifications"
+            >
+              <Badge badgeContent={3} color="error">
+                <Notifications />
+              </Badge>
+            </IconButton>
+          </Tooltip>
+
+          {/* Profile */}
+          <Tooltip title="Profile">
+            <IconButton
+              onClick={handleProfileMenuOpen}
+              aria-label="profile"
+              sx={{ ml: 1 }}
+            >
+              {user?.profileImage ? (
+                <Avatar
+                  src={user.profileImage}
+                  alt={user.firstName || user.username}
+                  sx={{ width: 32, height: 32 }}
+                />
+              ) : (
+                <Avatar sx={{ width: 32, height: 32, bgcolor: 'primary.main' }}>
+                  {(user?.firstName?.[0] || user?.username?.[0] || 'U').toUpperCase()}
+                </Avatar>
+              )}
+            </IconButton>
+          </Tooltip>
+        </Box>
+      </Toolbar>
+
+      {/* Notifications Menu */}
+      <Menu
+        anchorEl={notificationMenuAnchor}
+        open={Boolean(notificationMenuAnchor)}
+        onClose={handleNotificationMenuClose}
+        onClick={handleNotificationMenuClose}
+        PaperProps={{
+          elevation: 0,
+          sx: {
+            overflow: 'visible',
+            filter: 'drop-shadow(0px 2px 8px rgba(0,0,0,0.32))',
+            mt: 1.5,
+            minWidth: 300,
+            '& .MuiAvatar-root': {
+              width: 32,
+              height: 32,
+              ml: -0.5,
+              mr: 1,
+            },
+            '&:before': {
+              content: '""',
+              display: 'block',
+              position: 'absolute',
+              top: 0,
+              right: 14,
+              width: 10,
+              height: 10,
+              bgcolor: 'background.paper',
+              transform: 'translateY(-50%) rotate(45deg)',
+              zIndex: 0,
+            },
+          },
+        }}
+        transformOrigin={{ horizontal: 'right', vertical: 'top' }}
+        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
+      >
+        <Box sx={{ px: 2, py: 1 }}>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            Notifications
+          </Typography>
+        </Box>
+        <Divider />
+        <MenuItem>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              Payment Successful
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              Your food order payment of ₹450 was successful
+            </Typography>
+          </Box>
+        </MenuItem>
+        <MenuItem>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              SETL Tokens Earned
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              You earned 45 SETL tokens from your recent transactions
+            </Typography>
+          </Box>
+        </MenuItem>
+        <MenuItem>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+              Budget Alert
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              You've spent 80% of your monthly food budget
+            </Typography>
+          </Box>
+        </MenuItem>
+        <Divider />
+        <MenuItem sx={{ justifyContent: 'center' }}>
+          <Typography variant="body2" color="primary" sx={{ fontWeight: 600 }}>
+            View All Notifications
+          </Typography>
+        </MenuItem>
+      </Menu>
+
+      {/* Profile Menu */}
+      <Menu
+        anchorEl={profileMenuAnchor}
+        open={Boolean(profileMenuAnchor)}
+        onClose={handleProfileMenuClose}
+        onClick={handleProfileMenuClose}
+        PaperProps={{
+          elevation: 0,
+          sx: {
+            overflow: 'visible',
+            filter: 'drop-shadow(0px 2px 8px rgba(0,0,0,0.32))',
+            mt: 1.5,
+            minWidth: 200,
+            '& .MuiAvatar-root': {
+              width: 32,
+              height: 32,
+              ml: -0.5,
+              mr: 1,
+            },
+            '&:before': {
+              content: '""',
+              display: 'block',
+              position: 'absolute',
+              top: 0,
+              right: 14,
+              width: 10,
+              height: 10,
+              bgcolor: 'background.paper',
+              transform: 'translateY(-50%) rotate(45deg)',
+              zIndex: 0,
+            },
+          },
+        }}
+        transformOrigin={{ horizontal: 'right', vertical: 'top' }}
+        anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
+      >
+        <Box sx={{ px: 2, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+            {user?.firstName && user?.lastName
+              ? `${user.firstName} ${user.lastName}`
+              : user?.username}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {user?.email}
+          </Typography>
+          {user?.isPremium && (
+            <Typography variant="caption" color="primary" sx={{ fontWeight: 600 }}>
+              Premium Member
+            </Typography>
+          )}
+        </Box>
+        <MenuItem onClick={handleProfileClick}>
+          <Person sx={{ mr: 2 }} />
+          Profile
+        </MenuItem>
+        <MenuItem onClick={handleSettingsClick}>
+          <Settings sx={{ mr: 2 }} />
+          Settings
+        </MenuItem>
+        <MenuItem onClick={handleSecurityClick}>
+          <Security sx={{ mr: 2 }} />
+          Security
+        </MenuItem>
+        <Divider />
+        <MenuItem onClick={handleLogoutClick}>
+          <ExitToApp sx={{ mr: 2 }} />
+          Logout
+        </MenuItem>
+      </Menu>
+    </AppBar>
+  );
+};
+
+export default Navbar;

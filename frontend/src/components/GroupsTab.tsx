@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import ExpenseModal from './ExpenseModal';
+import SettlementModal from './SettlementModal';
+import GroupManagementModal from './GroupManagementModal';
 
 interface Group {
   id: string;
@@ -18,6 +21,12 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
   const [loading, setLoading] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  
+  // Modal states
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [showSettlementModal, setShowSettlementModal] = useState(false);
+  const [showManagementModal, setShowManagementModal] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
 
   useEffect(() => {
     fetchGroups();
@@ -49,7 +58,12 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
   };
 
   const createGroup = async () => {
-    if (!newGroupName.trim()) return;
+    if (!newGroupName.trim()) {
+      alert('Please enter a group name');
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const response = await fetch('/api/groups/create', {
@@ -59,19 +73,29 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
           'Authorization': `Bearer ${localStorage.getItem('access_token')}`
         },
         body: JSON.stringify({
-          name: newGroupName
+          name: newGroupName.trim()
         })
       });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
 
       const data = await response.json();
 
       if (data.success) {
+        alert('Group created successfully!');
         setNewGroupName('');
         setShowCreateModal(false);
         fetchGroups();
+      } else {
+        alert(data.error || 'Failed to create group');
       }
     } catch (error) {
       console.error('Failed to create group:', error);
+      alert('Failed to create group. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -79,6 +103,38 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
     if (balance > 0) return '#4caf50'; // Green for positive
     if (balance < 0) return '#f44336'; // Red for negative
     return '#757575'; // Gray for zero
+  };
+
+  const handleAddExpense = (groupId: string) => {
+    const group = groups.find(g => g.id === groupId);
+    if (group) {
+      setSelectedGroup(group);
+      setShowExpenseModal(true);
+    }
+  };
+
+  const handleSettleUp = (groupId: string) => {
+    const group = groups.find(g => g.id === groupId);
+    if (group) {
+      setSelectedGroup(group);
+      setShowSettlementModal(true);
+    }
+  };
+
+  const handleManageGroup = (groupId: string) => {
+    const group = groups.find(g => g.id === groupId);
+    if (group) {
+      setSelectedGroup(group);
+      setShowManagementModal(true);
+    }
+  };
+
+  const handleModalClose = () => {
+    setShowExpenseModal(false);
+    setShowSettlementModal(false);
+    setShowManagementModal(false);
+    setSelectedGroup(null);
+    fetchGroups(); // Refresh groups data
   };
 
   return (
@@ -228,6 +284,7 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
                 gap: '10px'
               }}>
                 <button
+                  onClick={() => handleAddExpense(group.id)}
                   style={{
                     backgroundColor: '#e94560',
                     color: '#fff',
@@ -241,6 +298,7 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
                   💰 Add Expense
                 </button>
                 <button
+                  onClick={() => handleSettleUp(group.id)}
                   style={{
                     backgroundColor: '#00d4aa',
                     color: '#0a0a0a',
@@ -254,6 +312,7 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
                   ✅ Settle Up
                 </button>
                 <button
+                  onClick={() => handleManageGroup(group.id)}
                   style={{
                     backgroundColor: '#333',
                     color: '#fff',
@@ -333,17 +392,17 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
               </button>
               <button
                 onClick={createGroup}
-                disabled={!newGroupName.trim()}
+                disabled={!newGroupName.trim() || loading}
                 style={{
-                  backgroundColor: !newGroupName.trim() ? '#666' : '#e94560',
+                  backgroundColor: (!newGroupName.trim() || loading) ? '#666' : '#e94560',
                   color: '#fff',
                   border: 'none',
                   padding: '10px 20px',
                   borderRadius: '4px',
-                  cursor: !newGroupName.trim() ? 'not-allowed' : 'pointer'
+                  cursor: (!newGroupName.trim() || loading) ? 'not-allowed' : 'pointer'
                 }}
               >
-                Create
+                {loading ? 'Creating...' : 'Create'}
               </button>
             </div>
           </div>
@@ -351,28 +410,68 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
       )}
 
       {/* Quick Add Expense Button */}
-      <div style={{
-        position: 'fixed',
-        bottom: '20px',
-        right: '20px'
-      }}>
-        <button
-          style={{
-            backgroundColor: '#e94560',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '50%',
-            width: '60px',
-            height: '60px',
-            fontSize: '24px',
-            cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(233, 69, 96, 0.3)'
-          }}
-          title="Add Expense"
-        >
-          💰
-        </button>
-      </div>
+      {groups.length > 0 && (
+        <div style={{
+          position: 'fixed',
+          bottom: '20px',
+          right: '20px'
+        }}>
+          <button
+            onClick={() => {
+              // If only one group, use it directly
+              if (groups.length === 1) {
+                handleAddExpense(groups[0].id);
+              } else {
+                // Otherwise, show a simple selector or use the first group for demo
+                handleAddExpense(groups[0].id);
+              }
+            }}
+            style={{
+              backgroundColor: '#e94560',
+              color: '#fff',
+              border: 'none',
+              borderRadius: '50%',
+              width: '60px',
+              height: '60px',
+              fontSize: '24px',
+              cursor: 'pointer',
+              boxShadow: '0 4px 12px rgba(233, 69, 96, 0.3)'
+            }}
+            title="Add Expense"
+          >
+            💰
+          </button>
+        </div>
+      )}
+
+      {/* Modals */}
+      {selectedGroup && (
+        <>
+          <ExpenseModal
+            isOpen={showExpenseModal}
+            onClose={handleModalClose}
+            groupId={selectedGroup.id}
+            groupName={selectedGroup.name}
+            onExpenseCreated={handleModalClose}
+          />
+
+          <SettlementModal
+            isOpen={showSettlementModal}
+            onClose={handleModalClose}
+            groupId={selectedGroup.id}
+            groupName={selectedGroup.name}
+            onSettlementCreated={handleModalClose}
+          />
+
+          <GroupManagementModal
+            isOpen={showManagementModal}
+            onClose={handleModalClose}
+            groupId={selectedGroup.id}
+            groupName={selectedGroup.name}
+            onGroupUpdated={handleModalClose}
+          />
+        </>
+      )}
     </div>
   );
 };
