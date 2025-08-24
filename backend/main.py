@@ -125,9 +125,147 @@ try:
         logger.info("Core services ready")
     except Exception as e:
         logger.warning(f"Advanced service initialization skipped: {e}")
+    
+    # Initialize database manager for advanced services
+    try:
+        from models.database import initialize_database
+        database_url = os.getenv('DATABASE_URL') or f"postgresql://{os.getenv('DB_USER', 'postgres')}:{os.getenv('DB_PASSWORD', 'password')}@{os.getenv('DB_HOST', 'localhost')}:{os.getenv('DB_PORT', '5432')}/{os.getenv('DB_NAME', 'finvoice')}"
+        redis_url = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+        initialize_database(database_url, redis_url)
+        logger.info("Database manager initialized")
+        
+        # Initialize RAG service for conversation memory
+        services['rag'] = MultimodalGraphRAG(
+            openai_key=openai_key,
+            neo4j_uri=os.getenv('NEO4J_URI'),
+            neo4j_user=os.getenv('NEO4J_USER'),
+            neo4j_password=os.getenv('NEO4J_PASSWORD')
+        )
+        logger.info("RAG service initialized for conversation memory")
+    except Exception as e:
+        logger.warning(f"Advanced RAG service failed to initialize: {e}")
 
 except Exception as e:
     logger.error(f"Service initialization failed: {e}")
+
+def handle_autonomous_commerce_order(user_input, user_id, actions):
+    """Handle autonomous commerce orders with interactive product selection"""
+    try:
+        import re
+        import threading
+        import asyncio
+        from services.autonomous_commerce_agent import get_commerce_agent, PurchaseRequest
+        
+        user_input_lower = user_input.lower()
+        
+        # Extract platform
+        platform = None
+        if 'amazon' in user_input_lower:
+            platform = 'amazon'
+        elif 'flipkart' in user_input_lower:
+            platform = 'flipkart'
+        
+        if not platform:
+            platform = 'amazon'  # Default platform
+        
+        # Extract product name using various patterns
+        product_patterns = [
+            r'order (.+?) from',
+            r'buy (.+?) from', 
+            r'get (.+?) from',
+            r'purchase (.+?) from'
+        ]
+        
+        product_name = None
+        for pattern in product_patterns:
+            match = re.search(pattern, user_input_lower)
+            if match:
+                product_name = match.group(1).strip()
+                break
+        
+        # If no specific pattern matches, extract product name by removing common words
+        if not product_name:
+            words_to_remove = ['order', 'buy', 'get', 'purchase', 'from', 'on', 'amazon', 'flipkart']
+            clean_input = user_input_lower
+            for word in words_to_remove:
+                clean_input = clean_input.replace(word, '')
+            product_name = clean_input.strip()
+        
+        if not product_name:
+            actions.append("initiated autonomous commerce - awaiting product details")
+            return "Please specify what product you'd like to order and from which platform (Amazon/Flipkart)."
+        
+        logger.info(f"Starting autonomous commerce with product search: {product_name} from {platform}")
+        
+        # Get search results and present choices to user synchronously
+        try:
+            agent = get_commerce_agent()
+            
+            def get_choices_sync():
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    choices = loop.run_until_complete(agent.search_and_get_choices(product_name, platform))
+                    return choices
+                finally:
+                    loop.close()
+            
+            choices = get_choices_sync()
+            
+            if choices and len(choices) > 0:
+                # Format choices for user selection
+                choice_text = f"🛍️ Found {len(choices)} options for '{product_name}' on {platform.title()}:\n\n"
+                for i, choice in enumerate(choices, 1):
+                    choice_text += f"{i}. {choice['title']}\n"
+                    choice_text += f"   💰 Price: {choice.get('price', 'N/A')}\n"
+                    choice_text += f"   ⭐ Rating: {choice.get('rating', 'N/A')}\n\n"
+                
+                choice_text += "Please reply with the number (1-5) of your preferred choice, and I'll complete the purchase for you."
+                
+                # Store choices in database for follow-up
+                conn = get_db_connection()
+                if conn:
+                    try:
+                        cursor = conn.cursor()
+                        cursor.execute("""
+                            INSERT INTO autonomous_orders (user_id, product_name, platform, status, request_data, created_at)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            RETURNING id
+                        """, (
+                            user_id,
+                            product_name,
+                            platform,
+                            'awaiting_choice',
+                            json.dumps({
+                                'choices': choices,
+                                'search_query': product_name,
+                                'initiated_at': datetime.now().isoformat()
+                            }),
+                            datetime.now()
+                        ))
+                        conn.commit()
+                        cursor.close()
+                        conn.close()
+                        logger.info(f"Stored product choices for user {user_id}")
+                    except Exception as db_error:
+                        logger.error(f"Database error storing choices: {db_error}")
+                        if conn:
+                            conn.close()
+                
+                actions.append(f"found {len(choices)} product options for {product_name}")
+                return choice_text
+            else:
+                actions.append(f"searched for {product_name} - no results found")
+                return f"❌ No suitable products found for '{product_name}' on {platform.title()}. Please try a different search term."
+                
+        except Exception as e:
+            logger.error(f"Error getting product choices: {e}")
+            actions.append("product search failed")
+            return f"⚠️ Error searching for '{product_name}'. Please try again with more specific details."
+        
+    except Exception as e:
+        logger.error(f"Error in autonomous commerce ordering: {e}")
+        return None
 
 def handle_comprehensive_food_ordering(user_input, user_id, actions):
     """Handle comprehensive food ordering with expense splitting workflow"""
@@ -827,6 +965,14 @@ def process_intelligent_chat(user_input, user_id, services):
                     else:
                         data_context = "You haven't placed any orders recently."
                         actions.append("checked your order history")
+            elif any(word in user_input_lower for word in ['order', 'buy']) and any(platform in user_input_lower for platform in ['amazon', 'flipkart']):
+                # Autonomous commerce ordering (Amazon, Flipkart, etc.)
+                commerce_result = handle_autonomous_commerce_order(user_input, user_id, actions)
+                if commerce_result:
+                    data_context = commerce_result
+                else:
+                    data_context = "Starting autonomous purchase process for your requested product."
+                    actions.append("initiated autonomous commerce order")
             elif any(word in user_input_lower for word in ['order', 'biryani', 'pizza', 'burger', 'cake', 'zomato', 'swiggy', 'delivery']):
                 # Enhanced food ordering with expense splitting workflow
                 order_result = handle_comprehensive_food_ordering(user_input, user_id, actions)
@@ -835,6 +981,120 @@ def process_intelligent_chat(user_input, user_id, services):
                 else:
                     data_context = "I can help you order food! Please specify what you'd like to order and for whom."
                     actions.append("initiated food ordering process")
+        
+        # Handle product choice selection for autonomous commerce
+        elif user_input.strip().isdigit() and 1 <= int(user_input.strip()) <= 5:
+            choice_number = int(user_input.strip())
+            # Check if user has pending product choices
+            conn = get_db_connection()
+            if conn:
+                try:
+                    cursor = conn.cursor(cursor_factory=RealDictCursor)
+                    cursor.execute("""
+                        SELECT * FROM autonomous_orders 
+                        WHERE user_id = %s AND status = 'awaiting_choice'
+                        ORDER BY created_at DESC 
+                        LIMIT 1
+                    """, (user_id,))
+                    
+                    pending_order = cursor.fetchone()
+                    if pending_order:
+                        request_data = json.loads(pending_order['request_data'])
+                        choices = request_data.get('choices', [])
+                        
+                        if choice_number <= len(choices):
+                            selected_choice = choices[choice_number - 1]
+                            
+                            # Update order status and start purchase
+                            cursor.execute("""
+                                UPDATE autonomous_orders 
+                                SET status = 'processing', 
+                                    result_data = %s,
+                                    updated_at = %s
+                                WHERE id = %s
+                            """, (
+                                json.dumps({'selected_choice': selected_choice}),
+                                datetime.now(),
+                                pending_order['id']
+                            ))
+                            conn.commit()
+                            
+                            # Start autonomous purchase with selected choice
+                            from services.autonomous_commerce_agent import get_commerce_agent, PurchaseRequest
+                            import threading
+                            import asyncio
+                            
+                            def complete_purchase():
+                                try:
+                                    loop = asyncio.new_event_loop()
+                                    asyncio.set_event_loop(loop)
+                                    agent = get_commerce_agent()
+                                    
+                                    purchase_request = PurchaseRequest(
+                                        platform=pending_order['platform'],
+                                        product_name=pending_order['product_name'],
+                                        user_id=user_id,
+                                        quantity=1,
+                                        selected_product_url=selected_choice.get('url')
+                                    )
+                                    
+                                    result = loop.run_until_complete(agent.autonomous_purchase(purchase_request))
+                                    
+                                    # Update final result
+                                    conn_inner = get_db_connection()
+                                    if conn_inner:
+                                        cursor_inner = conn_inner.cursor()
+                                        cursor_inner.execute("""
+                                            UPDATE autonomous_orders 
+                                            SET status = %s, 
+                                                result_data = %s,
+                                                payment_url = %s,
+                                                updated_at = %s
+                                            WHERE id = %s
+                                        """, (
+                                            result.status,
+                                            json.dumps(result.__dict__),
+                                            result.payment_url,
+                                            datetime.now(),
+                                            pending_order['id']
+                                        ))
+                                        conn_inner.commit()
+                                        conn_inner.close()
+                                        
+                                finally:
+                                    loop.close()
+                            
+                            thread = threading.Thread(target=complete_purchase)
+                            thread.daemon = True
+                            thread.start()
+                            
+                            data_context = f"🎯 Perfect choice! Processing your selection:\n\n" \
+                                         f"**{selected_choice['title']}**\n" \
+                                         f"💰 Price: {selected_choice.get('price', 'N/A')}\n" \
+                                         f"⭐ Rating: {selected_choice.get('rating', 'N/A')}\n\n" \
+                                         f"🤖 I'm now autonomously completing your purchase:\n" \
+                                         f"• Adding to cart\n• Proceeding to checkout\n• Reaching payment page\n\n" \
+                                         f"I'll provide the payment link once ready!"
+                            
+                            actions.append(f"selected choice {choice_number} for autonomous purchase")
+                        else:
+                            data_context = f"Invalid choice. Please select a number between 1 and {len(choices)}."
+                            actions.append("invalid product choice selection")
+                    else:
+                        data_context = "No pending product choices found. Please start a new search first."
+                        actions.append("no pending choices found")
+                    
+                    cursor.close()
+                    conn.close()
+                except Exception as e:
+                    logger.error(f"Error handling product choice: {e}")
+                    if conn:
+                        conn.close()
+                    data_context = "Error processing your choice. Please try again."
+                    actions.append("product choice processing failed")
+            else:
+                data_context = "Unable to process your choice. Please try again."
+                actions.append("database connection failed for choice")
         
         # Create or join group
         elif any(word in user_input_lower for word in ['create group', 'new group', 'make group']):
@@ -1027,7 +1287,13 @@ def login():
         
         return jsonify({
             'success': True,
-            'user': result,
+            'user': {
+                'user_id': result['user_id'],
+                'username': result['username'],
+                'email': result['email'],
+                'full_name': result['full_name']
+            },
+            'access_token': result['access_token'],
             'message': 'Login successful'
         })
         
@@ -1181,6 +1447,30 @@ def process_text():
         # Get AI response using OpenAI directly
         openai_client = services['openai_client']
         
+        # Get conversation context from RAG
+        conversation_context = ""
+        if 'rag' in services:
+            try:
+                import asyncio
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    context_data = loop.run_until_complete(
+                        services['rag']._get_user_graph_context(user_id, user_input)
+                    )
+                    if context_data:
+                        logger.info(f"Retrieved context for user {user_id}: {context_data}")
+                        summary = context_data.get('summary', 'Previous conversations available')
+                        conversation_context = f"\n\n📚 RECENT CONTEXT: {summary}"
+                    else:
+                        logger.warning(f"No context data retrieved for user {user_id}")
+                except Exception as e:
+                    logger.error(f"Failed to get context: {e}")
+                finally:
+                    loop.close()
+            except Exception as e:
+                logger.error(f"Context retrieval error: {e}")
+        
         # Process user input with intelligent actions
         ai_response, actions, suggestions = process_intelligent_chat(user_input, user_id, services)
         
@@ -1207,7 +1497,7 @@ def process_text():
 
         USER REQUEST: {user_input}
         ACTIONS PERFORMED: {', '.join(actions) if actions else 'prepared to help'}
-        DATA CONTEXT: {ai_response if ai_response else 'No specific data retrieved'}
+        DATA CONTEXT: {ai_response if ai_response else 'No specific data retrieved'}{conversation_context}
 
         🎯 RESPONSE GUIDELINES:
         - Respond conversationally about what you've done or found
@@ -1215,7 +1505,8 @@ def process_text():
         - If actions were taken, confirm what happened
         - Always offer next steps or related actions the user might want
         - Be proactive in suggesting workflows (like splitting bills after ordering for multiple people)
-        - Keep responses natural, helpful, and engaging"""
+        - Keep responses natural, helpful, and engaging
+        - Use conversation context to provide more personalized responses"""
         
         response = openai_client.chat.completions.create(
             model="gpt-3.5-turbo",
@@ -1228,6 +1519,30 @@ def process_text():
         )
         
         ai_response_text = response.choices[0].message.content
+        
+        # Store conversation in vector database
+        if 'rag' in services:
+            try:
+                # Store conversation with context
+                import asyncio
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    loop.run_until_complete(
+                        services['rag']._store_multimodal_conversation(
+                            user_id, 
+                            {'text': user_input}, 
+                            ai_response_text, 
+                            {'actions': actions, 'suggestions': suggestions}
+                        )
+                    )
+                    logger.info(f"Stored conversation for user {user_id}")
+                except Exception as e:
+                    logger.error(f"Failed to store conversation: {e}")
+                finally:
+                    loop.close()
+            except Exception as e:
+                logger.error(f"Vector storage error: {e}")
         
         # Use suggestions from intelligent processing
         return jsonify({

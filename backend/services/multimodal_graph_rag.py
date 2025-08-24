@@ -698,68 +698,190 @@ class MultimodalGraphRAG:
             }
     
     async def _get_user_graph_context(self, user_id: str, query_text: str) -> Dict[str, Any]:
-        """Get user's graph context relevant to query"""
-        if not self.graph_driver:
-            return {}
-            
+        """Get user's conversation context from vector database"""
         try:
-            with self.graph_driver.session() as session:
-                # Get user's recent concepts and entities
-                result = session.run("""
-                    MATCH (u:User {id: $user_id})-[:CREATED]->(c:Content)-[:CONTAINS|MENTIONS]->(node)
-                    WHERE c.created_at > datetime() - duration('P7D')
-                    RETURN node.name as name, 
-                           labels(node)[0] as type,
-                           node.confidence as confidence,
-                           count(*) as frequency
-                    ORDER BY frequency DESC, confidence DESC
-                    LIMIT 20
-                """, user_id=user_id)
+            # Get conversation context from PostgreSQL conversation_memory table
+            database_url = os.getenv('DATABASE_URL') or self.neon_conn_string
+            conn = psycopg2.connect(database_url)
+            cursor = conn.cursor(cursor_factory=RealDictCursor)
+            
+            # Generate embedding for the query to find similar conversations
+            query_embedding = self.text_encoder.encode(query_text) if query_text else None
+            
+            if query_embedding is not None:
+                # Vector similarity search for relevant past conversations
+                # Cast the array to vector type for proper comparison
+                cursor.execute("""
+                    SELECT 
+                        message_content,
+                        response_content,
+                        context_data,
+                        importance_score,
+                        created_at,
+                        1 - (embedding <=> %s::vector) as similarity_score
+                    FROM conversation_memory 
+                    WHERE user_id = %s 
+                        AND embedding IS NOT NULL
+                        AND 1 - (embedding <=> %s::vector) > 0.3
+                    ORDER BY 
+                        created_at DESC,
+                        similarity_score DESC
+                    LIMIT 8
+                """, (query_embedding.tolist(), user_id, query_embedding.tolist()))
+            else:
+                # Fallback: Get most recent conversations
+                cursor.execute("""
+                    SELECT 
+                        message_content,
+                        response_content,
+                        context_data,
+                        importance_score,
+                        created_at,
+                        0.5 as similarity_score
+                    FROM conversation_memory 
+                    WHERE user_id = %s 
+                    ORDER BY created_at DESC
+                    LIMIT 8
+                """, (user_id,))
+            
+            conversations = cursor.fetchall()
+            cursor.close()
+            conn.close()
+            
+            # Process conversation context
+            context_summary = []
+            user_preferences = set()
+            recent_topics = set()
+            
+            for conv in conversations:
+                # Extract key information from message content
+                try:
+                    if isinstance(conv['message_content'], str):
+                        message_data = json.loads(conv['message_content'])
+                        if isinstance(message_data, dict) and 'text' in message_data:
+                            message_text = message_data['text']
+                        else:
+                            message_text = conv['message_content']
+                    else:
+                        message_text = str(conv['message_content'])
+                except:
+                    message_text = str(conv['message_content'])
                 
-                user_concepts = []
-                for record in result:
-                    user_concepts.append({
-                        'name': record['name'],
-                        'type': record['type'],
-                        'confidence': record['confidence'],
-                        'frequency': record['frequency']
+                response_text = conv['response_content'] or ''
+                similarity = conv['similarity_score']
+                
+                # Extract topics and preferences
+                message_lower = message_text.lower()
+                response_lower = response_text.lower()
+                
+                # Extract user preferences and topics
+                for text in [message_lower, response_lower]:
+                    # Improved name extraction
+                    if 'my name is' in text:
+                        # Extract name after "my name is"
+                        name_start = text.find('my name is') + len('my name is')
+                        name_part = text[name_start:].strip()
+                        words = name_part.split()
+                        if words:
+                            potential_name = words[0].strip('.,!?').title()
+                            if potential_name.isalpha() and len(potential_name) > 1:
+                                user_preferences.add(f"Name: {potential_name}")
+                    elif 'i am' in text and not any(x in text for x in ['i am a', 'i am an', 'i am here', 'i am going']):
+                        # Extract name after "i am" (but avoid "i am a", "i am an", etc.)
+                        name_start = text.find('i am') + len('i am')
+                        name_part = text[name_start:].strip()
+                        words = name_part.split()
+                        if words:
+                            potential_name = words[0].strip('.,!?').title()
+                            if potential_name.isalpha() and len(potential_name) > 1:
+                                user_preferences.add(f"Name: {potential_name}")
+                    elif 'call me' in text:
+                        # Extract name after "call me"
+                        name_start = text.find('call me') + len('call me')
+                        name_part = text[name_start:].strip()
+                        words = name_part.split()
+                        if words:
+                            potential_name = words[0].strip('.,!?').title()
+                            if potential_name.isalpha() and len(potential_name) > 1:
+                                user_preferences.add(f"Name: {potential_name}")
+                    
+                    # Extract food preferences
+                    for food in ['biryani', 'pizza', 'burger', 'cake', 'coffee', 'tea']:
+                        if food in text:
+                            user_preferences.add(f"Likes: {food.title()}")
+                    
+                    # Extract topics
+                    for topic in ['order', 'food', 'friend', 'money', 'budget', 'expense', 'split', 'group']:
+                        if topic in text:
+                            recent_topics.add(topic.title())
+                
+                # Add to context summary if relevant
+                if similarity > 0.4 or len(context_summary) < 3:
+                    context_summary.append({
+                        'message': message_text[:100] + ('...' if len(message_text) > 100 else ''),
+                        'response': response_text[:100] + ('...' if len(response_text) > 100 else ''),
+                        'similarity': similarity,
+                        'created_at': conv['created_at'].isoformat() if conv['created_at'] else None
                     })
-                
-                # Get related concepts based on query
-                if query_text:
-                    query_concepts = await self._extract_concepts_from_text(query_text)
-                    
-                    related_context = session.run("""
-                        MATCH (u:User {id: $user_id})-[:CREATED]->(c:Content)-[:CONTAINS|MENTIONS]->(node)
-                        WHERE ANY(concept IN $concepts WHERE node.name CONTAINS concept.name)
-                        RETURN node.name as name,
-                               labels(node)[0] as type,
-                               c.id as content_id,
-                               c.created_at as created_at
-                        ORDER BY c.created_at DESC
-                        LIMIT 10
-                    """, user_id=user_id, concepts=query_concepts.get('concepts', []))
-                    
-                    related_items = []
-                    for record in related_context:
-                        related_items.append({
-                            'name': record['name'],
-                            'type': record['type'],
-                            'content_id': record['content_id'],
-                            'created_at': record['created_at']
-                        })
-                else:
-                    related_items = []
-                
-                return {
-                    'user_concepts': user_concepts,
-                    'related_context': related_items,
-                    'total_interactions': len(user_concepts)
-                }
+            
+            # Create comprehensive context
+            context_text = ""
+            if user_preferences:
+                context_text += f"User preferences: {', '.join(list(user_preferences)[:5])}\n"
+            if recent_topics:
+                context_text += f"Recent topics: {', '.join(list(recent_topics)[:5])}\n"
+            
+            if context_summary:
+                context_text += "\nRecent relevant conversations:\n"
+                for i, conv in enumerate(context_summary[:3], 1):
+                    context_text += f"{i}. User: {conv['message']}\n   AI: {conv['response']}\n"
+            
+            return {
+                'summary': context_text.strip(),
+                'user_preferences': list(user_preferences),
+                'recent_topics': list(recent_topics),
+                'conversation_count': len(conversations),
+                'relevant_conversations': context_summary[:5]
+            }
                 
         except Exception as e:
-            logger.error(f"Graph context retrieval failed: {e}")
+            logger.error(f"Vector context retrieval failed: {e}")
             return {}
+            
+        # Fallback to graph context if available
+        if self.graph_driver:
+            try:
+                with self.graph_driver.session() as session:
+                    # Get user's recent concepts and entities
+                    result = session.run("""
+                        MATCH (u:User {id: $user_id})-[:CREATED]->(c:Content)-[:CONTAINS|MENTIONS]->(node)
+                        WHERE c.created_at > datetime() - duration('P7D')
+                        RETURN node.name as name, 
+                               labels(node)[0] as type,
+                               node.confidence as confidence,
+                               count(*) as frequency
+                        ORDER BY frequency DESC, confidence DESC
+                        LIMIT 20
+                    """, user_id=user_id)
+                    
+                    user_concepts = []
+                    for record in result:
+                        user_concepts.append({
+                            'name': record['name'],
+                            'type': record['type'],
+                            'confidence': record['confidence'],
+                            'frequency': record['frequency']
+                        })
+                    
+                    return {
+                        'user_concepts': user_concepts,
+                        'related_context': [],
+                        'total_interactions': len(user_concepts)
+                    }
+                    
+            except Exception as e:
+                logger.error(f"Graph context retrieval failed: {e}")
+                return {}
     
     async def _generate_multimodal_context(self, query: Dict[str, Any], 
                                          results: List[Dict[str, Any]]) -> str:
@@ -872,9 +994,10 @@ class MultimodalGraphRAG:
             conversation_data = {
                 'query': query,
                 'response': response,
-                'search_results_count': len(search_results['results']),
+                'actions_performed': search_results.get('actions', []),
+                'suggestions_provided': search_results.get('suggestions', []),
                 'modalities_used': list(query.keys()),
-                'graph_context_available': bool(search_results.get('graph_context'))
+                'context_available': True
             }
             
             # Store in database (using existing conversation memory table)

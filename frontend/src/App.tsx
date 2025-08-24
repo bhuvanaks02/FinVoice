@@ -10,7 +10,7 @@ import BudgetTab from './components/BudgetTab';
 import FriendsTab from './components/FriendsTab';
 
 interface User {
-  id: number;
+  user_id: string;
   username: string;
   email: string;
   full_name?: string;
