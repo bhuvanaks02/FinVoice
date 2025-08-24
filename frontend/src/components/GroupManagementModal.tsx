@@ -284,10 +284,10 @@ const GroupManagementModal: React.FC<GroupManagementModalProps> = ({
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         {friends
-                          .filter(friend => !groupMembers.some(member => member.user_id === friend.user_id))
+                          .filter(friend => !groupMembers.some(member => member.user_id === friend.id))
                           .map(friend => (
                             <div
-                              key={friend.user_id}
+                              key={friend.id}
                               style={{
                                 backgroundColor: '#0a0a0a',
                                 padding: '15px',
@@ -306,7 +306,7 @@ const GroupManagementModal: React.FC<GroupManagementModalProps> = ({
                                 </div>
                               </div>
                               <button
-                                onClick={() => addFriendToGroup(friend.user_id)}
+                                onClick={() => addFriendToGroup(friend.id)}
                                 style={{
                                   backgroundColor: '#00d4aa',
                                   color: '#0a0a0a',

@@ -2993,9 +2993,15 @@ def add_group_member(group_id):
             return jsonify({'error': 'Invalid token'}), 401
         
         user_id = payload['user_id']
+        
         data = request.get_json()
         
-        if not data or not data.get('friend_id'):
+        if not data:
+            logger.error(f"Add member error: No request data provided")
+            return jsonify({'error': 'Request data is required'}), 400
+        
+        if not data.get('friend_id'):
+            logger.error(f"Add member error: No friend_id in request data: {data}")
             return jsonify({'error': 'Friend ID is required'}), 400
         
         friend_id = data['friend_id']
@@ -3015,6 +3021,7 @@ def add_group_member(group_id):
         if not cursor.fetchone():
             cursor.close()
             conn.close()
+            logger.error(f"Add member error: User {user_id} is not admin of group {group_id}")
             return jsonify({'error': 'Access denied - admin privileges required'}), 403
         
         # Verify friendship exists
@@ -3027,6 +3034,7 @@ def add_group_member(group_id):
         if not cursor.fetchone():
             cursor.close()
             conn.close()
+            logger.error(f"Add member error: No friendship between {user_id} and {friend_id}")
             return jsonify({'error': 'Can only add friends to groups'}), 400
         
         # Check if friend is already in group
@@ -3038,6 +3046,7 @@ def add_group_member(group_id):
         if cursor.fetchone():
             cursor.close()
             conn.close()
+            logger.error(f"Add member error: User {friend_id} is already a member of group {group_id}")
             return jsonify({'error': 'User is already a group member'}), 400
         
         # Add friend to group
