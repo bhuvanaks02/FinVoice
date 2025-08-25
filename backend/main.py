@@ -756,9 +756,9 @@ def handle_bill_splitting(user_input, user_id, actions):
         }
         
         cursor.execute("""
-            INSERT INTO expenses (expense_id, user_id, group_id, order_id, amount, category, description, split_data)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """, (expense_id, user_id, group_id, order_id, order_amount, 'Food', f"Split for {', '.join(order_items)}", json.dumps(split_data)))
+            INSERT INTO group_expenses (expense_id, user_id, group_id, order_id, amount, category, title, description, split_data, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (expense_id, user_id, group_id, order_id, order_amount, 'Food', f"Split for {', '.join(order_items)}", f"Split for {', '.join(order_items)}", json.dumps(split_data), user_id))
         
         conn.commit()
         cursor.close()
@@ -798,11 +798,11 @@ def handle_settlement(user_input, user_id, actions):
             # Accept a split request
             cursor.execute("""
                 SELECT e.*, g.name as group_name
-                FROM expenses e
+                FROM group_expenses e
                 JOIN groups g ON e.group_id = g.group_id
                 JOIN group_members gm ON g.group_id = gm.group_id
                 WHERE gm.user_id = %s AND e.split_data IS NOT NULL
-                ORDER BY e.date DESC
+                ORDER BY e.expense_date DESC
                 LIMIT 1
             """, (user_id,))
             
@@ -821,7 +821,7 @@ def handle_settlement(user_input, user_id, actions):
                     break
             
             cursor.execute("""
-                UPDATE expenses 
+                UPDATE group_expenses 
                 SET split_data = %s
                 WHERE expense_id = %s
             """, (json.dumps(split_data), recent_expense['expense_id']))
@@ -838,13 +838,13 @@ def handle_settlement(user_input, user_id, actions):
             # Settle up with someone
             cursor.execute("""
                 SELECT e.*, g.name as group_name, u.username as paid_by_user
-                FROM expenses e
+                FROM group_expenses e
                 JOIN groups g ON e.group_id = g.group_id
                 JOIN group_members gm ON g.group_id = gm.group_id
                 JOIN users u ON e.user_id = u.user_id
                 WHERE gm.user_id = %s AND e.split_data IS NOT NULL
                 AND e.user_id != %s
-                ORDER BY e.date DESC
+                ORDER BY e.expense_date DESC
                 LIMIT 1
             """, (user_id, user_id))
             
@@ -865,7 +865,7 @@ def handle_settlement(user_input, user_id, actions):
                     break
             
             cursor.execute("""
-                UPDATE expenses 
+                UPDATE group_expenses 
                 SET split_data = %s
                 WHERE expense_id = %s
             """, (json.dumps(split_data), expense_to_settle['expense_id']))
@@ -3151,9 +3151,9 @@ def create_expense():
         
         # Create expense record
         cursor.execute("""
-            INSERT INTO expenses (expense_id, user_id, group_id, amount, category, description, split_data)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """, (expense_id, user_id, group_id, amount, category, description, json.dumps(calculated_splits)))
+            INSERT INTO group_expenses (expense_id, user_id, group_id, amount, category, title, description, split_data, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (expense_id, user_id, group_id, amount, category, description, description, json.dumps(calculated_splits), user_id))
         
         conn.commit()
         cursor.close()
@@ -3214,10 +3214,10 @@ def get_group_expenses(group_id):
         
         # Get all expenses for this group
         cursor.execute("""
-            SELECT expense_id, user_id, amount, category, description, date, split_data
-            FROM expenses 
+            SELECT expense_id, user_id, amount, category, description, expense_date as date, split_data
+            FROM group_expenses 
             WHERE group_id = %s
-            ORDER BY date DESC
+            ORDER BY expense_date DESC
         """, (group_id,))
         
         expenses = cursor.fetchall()
@@ -3276,13 +3276,13 @@ def get_dashboard_summary():
         # Get user's balance calculations from all groups
         cursor.execute("""
             SELECT 
-                g.group_id, g.name as group_name,
-                e.expense_id, e.user_id as payer, e.amount, e.split_data, e.description, e.date
-            FROM groups g
-            JOIN group_members gm ON g.group_id = gm.group_id
-            LEFT JOIN expenses e ON g.group_id = e.group_id
+                g.id as group_id, g.name as group_name,
+                e.expense_id, e.user_id as payer, e.amount, e.split_data, e.description, e.expense_date as date
+            FROM expense_groups g
+            JOIN group_members gm ON g.id = gm.group_id
+            LEFT JOIN group_expenses e ON g.id = e.group_id
             WHERE gm.user_id = %s
-            ORDER BY COALESCE(e.date, g.created_at) DESC
+            ORDER BY COALESCE(e.expense_date, g.created_at) DESC
         """, (user_id,))
         
         data = cursor.fetchall()
@@ -3293,8 +3293,8 @@ def get_dashboard_summary():
         total_i_owe = 0
         
         for row in data:
-            group_id = row['group_id']
-            group_name = row['group_name']
+            group_id = row[0]  # group_id
+            group_name = row[1]  # group_name
             
             if group_id not in group_balances:
                 group_balances[group_id] = {
@@ -3303,12 +3303,12 @@ def get_dashboard_summary():
                     'expenses': []
                 }
             
-            if row['expense_id'] and row['amount']:  # If there's an expense
+            if row[2] and row[4]:  # If there's an expense (expense_id and amount)
                 try:
-                    split_data = json.loads(row['split_data']) if row['split_data'] else {}
+                    split_data = json.loads(row[5]) if row[5] else {}  # split_data
                     my_share = float(split_data.get(user_id, 0))
-                    payer = row['payer']
-                    amount = float(row['amount'])
+                    payer = row[3]  # payer (user_id)
+                    amount = float(row[4])  # amount
                     
                     if payer == user_id:
                         # I paid, others owe me
@@ -3319,14 +3319,15 @@ def get_dashboard_summary():
                         # Someone else paid, I owe them
                         group_balances[group_id]['balance'] -= my_share
                         total_i_owe += my_share
-                except (json.JSONDecodeError, ValueError, TypeError):
+                except (json.JSONDecodeError, ValueError, TypeError) as e:
+                    print(f"Error processing split data: {e}")
                     continue
                 
                 group_balances[group_id]['expenses'].append({
-                    'description': row['description'],
+                    'description': row[6],  # description
                     'amount': amount,
                     'my_share': my_share,
-                    'date': row['date'].isoformat() if row['date'] else None,
+                    'date': row[7].isoformat() if row[7] else None,  # date
                     'paid_by_me': payer == user_id
                 })
         
@@ -3417,18 +3418,18 @@ def get_analytics():
         # Get expense analytics
         cursor.execute("""
             SELECT 
-                DATE(e.date) as expense_date,
+                DATE(e.expense_date) as expense_date,
                 e.category,
                 e.amount,
                 e.split_data,
                 e.user_id as payer,
                 g.name as group_name
-            FROM expenses e
-            JOIN groups g ON e.group_id = g.group_id
-            JOIN group_members gm ON g.group_id = gm.group_id
+            FROM group_expenses e
+            JOIN expense_groups g ON e.group_id = g.id
+            JOIN group_members gm ON g.id = gm.group_id
             WHERE gm.user_id = %s 
-            AND e.date >= NOW() - INTERVAL '%s days'
-            ORDER BY e.date DESC
+            AND e.expense_date >= NOW() - INTERVAL '%s days'
+            ORDER BY e.expense_date DESC
         """, (user_id, period))
         
         expenses = cursor.fetchall()
@@ -3440,17 +3441,17 @@ def get_analytics():
         total_my_share = 0
         
         for expense in expenses:
-            date = expense['expense_date'].isoformat()
-            category = expense['category']
-            amount = float(expense['amount'])
-            split_data = json.loads(expense['split_data']) if expense['split_data'] else {}
+            date = expense[0].isoformat()  # expense_date
+            category = expense[1]  # category
+            amount = float(expense[2])  # amount
+            split_data = json.loads(expense[3]) if expense[3] else {}  # split_data
             my_share = split_data.get(user_id, 0)
             
             # Daily spending
             if date not in daily_spending:
                 daily_spending[date] = {'paid': 0, 'share': 0}
             
-            if expense['payer'] == user_id:
+            if expense[4] == user_id:  # payer
                 daily_spending[date]['paid'] += amount
                 total_spent_by_me += amount
             
@@ -3461,7 +3462,7 @@ def get_analytics():
             if category not in category_spending:
                 category_spending[category] = {'paid': 0, 'share': 0}
             
-            if expense['payer'] == user_id:
+            if expense[4] == user_id:  # payer
                 category_spending[category]['paid'] += amount
             
             category_spending[category]['share'] += my_share
@@ -3534,10 +3535,10 @@ def approve_expense(expense_id):
         
         # Get expense details
         cursor.execute("""
-            SELECT e.*, g.group_id 
-            FROM expenses e
-            JOIN groups g ON e.group_id = g.group_id
-            JOIN group_members gm ON g.group_id = gm.group_id
+            SELECT e.*, g.id as group_id 
+            FROM group_expenses e
+            JOIN expense_groups g ON e.group_id = g.id
+            JOIN group_members gm ON g.id = gm.group_id
             WHERE e.expense_id = %s AND gm.user_id = %s
         """, (expense_id, user_id))
         
