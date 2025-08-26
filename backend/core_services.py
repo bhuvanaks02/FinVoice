@@ -91,7 +91,7 @@ class FunctionalTrustLayer:
                 SELECT g.group_id as id, g.name, g.description, g.created_by as creator_id, 
                        g.created_at, g.updated_at, gm.role, gm.joined_at,
                        COUNT(DISTINCT gm2.user_id) as member_count
-                FROM groups g
+                FROM expense_groups g
                 JOIN group_members gm ON g.group_id = gm.group_id::text
                 LEFT JOIN group_members gm2 ON g.group_id = gm2.group_id::text
                 WHERE gm.user_id = %s
@@ -150,11 +150,11 @@ class FunctionalTrustLayer:
             
             cursor = conn.cursor()
             
-            # Get all expenses for this group and calculate balance
+            # Get all approved expenses for this group and calculate balance
             cursor.execute("""
-                SELECT e.amount, e.split_data, e.user_id as payer_id
-                FROM expenses e
-                WHERE e.group_id = %s
+                SELECT ge.amount, ge.split_data, ge.created_by as payer_id
+                FROM group_expenses ge
+                WHERE ge.group_id = %s AND ge.approval_status = 'approved'
             """, (group_id,))
             
             expense_data = cursor.fetchall()
@@ -329,7 +329,7 @@ class FunctionalAnalytics:
                 SELECT category, SUM(amount) as total_spent
                 FROM expenses 
                 WHERE user_id = %s 
-                AND date >= %s
+                AND created_at >= %s
                 GROUP BY category
             """, (user_id, self._get_period_start(period)))
             

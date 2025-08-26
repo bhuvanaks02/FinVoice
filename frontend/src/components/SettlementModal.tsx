@@ -35,22 +35,37 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
 
   const fetchGroupBalances = async () => {
     try {
+      // Get current user ID from token
+      const token = localStorage.getItem('access_token');
+      const userData = localStorage.getItem('user_data');
+      let currentUserId = null;
+      
+      if (userData) {
+        try {
+          const user = JSON.parse(userData);
+          currentUserId = user.user_id;
+        } catch (e) {
+          console.error('Failed to parse user data');
+        }
+      }
+
       // Get group members
       const membersResponse = await fetch(`/api/groups/${groupId}/members`, {
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${token}`
         }
       });
 
       if (membersResponse.ok) {
         const membersData = await membersResponse.json();
         if (membersData.success) {
-          // For now, we'll set balance to 0 for all members
-          // In a real app, you'd calculate this from expenses
-          const membersWithBalance = membersData.members.map((member: any) => ({
-            ...member,
-            balance: 0 // This would be calculated from actual expenses
-          }));
+          // Filter out current user and set balance to 0 for remaining members
+          const membersWithBalance = membersData.members
+            .filter((member: any) => member.user_id !== currentUserId)
+            .map((member: any) => ({
+              ...member,
+              balance: 0 // This would be calculated from actual expenses
+            }));
           setGroupMembers(membersWithBalance);
         }
       }
@@ -76,25 +91,25 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
     setLoading(true);
 
     try {
-      const settlementData = {
-        other_user_id: selectedMember,
+      const settlementRequestData = {
+        to_user_id: selectedMember,
         amount: settlementAmount,
         group_id: groupId
       };
 
-      const response = await fetch('/api/settlements/create', {
+      const response = await fetch('/api/settlements/request', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${localStorage.getItem('access_token')}`
         },
-        body: JSON.stringify(settlementData)
+        body: JSON.stringify(settlementRequestData)
       });
 
       if (response.ok) {
         const data = await response.json();
         if (data.success) {
-          alert('Settlement request created successfully! The other party will need to confirm.');
+          alert('Settlement request sent successfully! The other party needs to approve it.');
           onSettlementCreated?.();
           onClose();
           
@@ -102,10 +117,10 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
           setSelectedMember('');
           setAmount('');
         } else {
-          alert(data.error || 'Failed to create settlement');
+          alert(data.error || 'Failed to send settlement request');
         }
       } else {
-        alert('Failed to create settlement');
+        alert('Failed to send settlement request');
       }
     } catch (error) {
       console.error('Failed to create settlement:', error);
@@ -145,7 +160,7 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
         border: '1px solid #333'
       }}>
         <h3 style={{ color: '#e94560', marginTop: 0, marginBottom: '20px' }}>
-          Settle Up in {groupName}
+          Send Settlement Request in {groupName}
         </h3>
         
         <form onSubmit={handleSubmit}>

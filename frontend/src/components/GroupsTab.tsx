@@ -6,10 +6,12 @@ import GroupManagementModal from './GroupManagementModal';
 interface Group {
   id: string;
   name: string;
-  members: string[];
+  members: Array<{username: string; full_name: string; role: string}>;
   balance: number;
   totalExpenses: number;
   pendingExpenses?: number;
+  pendingExpenseRequests?: number;
+  pendingSettlementRequests?: number;
 }
 
 interface GroupsTabProps {
@@ -221,7 +223,7 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
                     color: '#888',
                     fontSize: '14px'
                   }}>
-                    {group.members.length} members: {group.members.join(', ')}
+                    {group.members.length} members: {group.members.map(m => m.full_name || m.username).join(', ')}
                   </div>
                 </div>
                 <div style={{
@@ -261,11 +263,19 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
                   </div>
                 </div>
                 <div style={{ textAlign: 'center' }}>
-                  <div style={{ color: '#ff9800', fontWeight: 'bold' }}>
-                    {group.pendingExpenses || 0}
+                  <div style={{ color: '#e94560', fontWeight: 'bold' }}>
+                    {(group.pendingExpenseRequests || 0)}
                   </div>
                   <div style={{ color: '#888', fontSize: '12px' }}>
-                    Pending
+                    Exp Requests
+                  </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ color: '#ff9800', fontWeight: 'bold' }}>
+                    {(group.pendingSettlementRequests || 0)}
+                  </div>
+                  <div style={{ color: '#888', fontSize: '12px' }}>
+                    Settle Requests  
                   </div>
                 </div>
                 <div style={{ textAlign: 'center' }}>

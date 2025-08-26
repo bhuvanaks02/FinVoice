@@ -711,7 +711,7 @@ def handle_bill_splitting(user_input, user_id, actions):
             for j in range(i+1, len(group_members)):
                 cursor.execute("""
                     SELECT g.group_id, g.name
-                    FROM groups g
+                    FROM expense_groups g
                     JOIN group_members gm1 ON g.group_id = gm1.group_id
                     JOIN group_members gm2 ON g.group_id = gm2.group_id
                     WHERE gm1.user_id = %s AND gm2.user_id = %s
@@ -733,7 +733,7 @@ def handle_bill_splitting(user_input, user_id, actions):
             group_name = f"Split Group ({', '.join(friend_names[:2])}{'...' if len(friend_names) > 2 else ''})"
             
             cursor.execute("""
-                INSERT INTO groups (group_id, name, description, created_by)
+                INSERT INTO expense_groups (group_id, name, description, created_by)
                 VALUES (%s, %s, %s, %s)
             """, (group_id, group_name, f"Auto-created for bill splitting", user_id))
             
@@ -799,7 +799,7 @@ def handle_settlement(user_input, user_id, actions):
             cursor.execute("""
                 SELECT e.*, g.name as group_name
                 FROM group_expenses e
-                JOIN groups g ON e.group_id = g.group_id
+                JOIN expense_groups g ON e.group_id = g.group_id
                 JOIN group_members gm ON g.group_id = gm.group_id
                 WHERE gm.user_id = %s AND e.split_data IS NOT NULL
                 ORDER BY e.expense_date DESC
@@ -839,7 +839,7 @@ def handle_settlement(user_input, user_id, actions):
             cursor.execute("""
                 SELECT e.*, g.name as group_name, u.username as paid_by_user
                 FROM group_expenses e
-                JOIN groups g ON e.group_id = g.group_id
+                JOIN expense_groups g ON e.group_id = g.group_id
                 JOIN group_members gm ON g.group_id = gm.group_id
                 JOIN users u ON e.user_id = u.user_id
                 WHERE gm.user_id = %s AND e.split_data IS NOT NULL
@@ -1389,7 +1389,7 @@ def process_intelligent_chat(user_input, user_id, services):
                             try:
                                 # Create group
                                 cursor.execute("""
-                                    INSERT INTO groups (group_id, name, description, created_by)
+                                    INSERT INTO expense_groups (group_id, name, description, created_by)
                                     VALUES (%s, %s, %s, %s)
                                 """, (group_id, group_name, f"Group created by AI", user_id))
                                 
@@ -1659,7 +1659,7 @@ def process_intelligent_chat(user_input, user_id, services):
             if conn:
                 cursor = conn.cursor()
                 cursor.execute("""
-                    INSERT INTO groups (group_id, name, created_by)
+                    INSERT INTO expense_groups (group_id, name, created_by)
                     VALUES (%s, %s, %s)
                 """, (group_id, group_name, user_id))
                 
@@ -2771,6 +2771,27 @@ def get_groups():
                     'role': member['role'] or 'member'
                 })
             
+            # Calculate balance and expenses for this group
+            balance, total_expenses = _calculate_group_balance_for_user(user_id, group['id'], cursor)
+            
+            # Get pending expense requests count for this user in this group
+            cursor.execute("""
+                SELECT COUNT(*) as pending_expense_count
+                FROM expense_requests er
+                WHERE er.to_user_id = %s AND er.group_id = %s AND er.status = 'pending'
+            """, (user_id, group['id']))
+            
+            pending_expense_requests = cursor.fetchone()['pending_expense_count']
+            
+            # Get pending settlement requests count for this user in this group  
+            cursor.execute("""
+                SELECT COUNT(*) as pending_settlement_count
+                FROM settlement_requests sr
+                WHERE sr.to_user_id = %s AND sr.group_id = %s AND sr.status = 'pending'
+            """, (user_id, group['id']))
+            
+            pending_settlement_requests = cursor.fetchone()['pending_settlement_count']
+            
             groups.append({
                 'id': group['id'],
                 'name': group['name'],
@@ -2779,19 +2800,24 @@ def get_groups():
                 'created_at': group['created_at'].isoformat() if group['created_at'] else None,
                 'members': members,
                 'member_count': len(members),
-                'balance': 0,   # Simplified for now
-                'totalExpenses': 0,  # Simplified for now
-                'pendingExpenses': 0
+                'balance': balance,
+                'totalExpenses': total_expenses,
+                'pendingExpenseRequests': pending_expense_requests,
+                'pendingSettlementRequests': pending_settlement_requests,
+                'pendingExpenses': 0  # Keep for backward compatibility
             })
         
         cursor.close()
         conn.close()
         
+        # Calculate total balance across all groups
+        total_balance = sum(group['balance'] for group in groups)
+        
         return jsonify({
             'success': True,
             'groups': groups,
             'total_groups': len(groups),
-            'total_balance': 0,
+            'total_balance': total_balance,
             'pending_settlements': [],
             'group_analytics': {}
         })
@@ -2800,13 +2826,78 @@ def get_groups():
         logger.error(f"Groups list error: {e}")
         return jsonify({'error': 'Groups list failed'}), 500
 
+def _calculate_group_balance_for_user(user_id: str, group_id: str, cursor):
+    """Calculate user's balance and total expenses in a specific group"""
+    try:
+        # Get all approved expenses for this group from group_expenses table
+        cursor.execute("""
+            SELECT ge.amount, ge.split_data, ge.created_by as payer_id
+            FROM group_expenses ge
+            WHERE ge.group_id = %s AND ge.approval_status = 'approved'
+        """, (group_id,))
+        
+        expense_data = cursor.fetchall()
+        
+        total_expenses = 0.0
+        balance = 0.0
+        
+        for expense in expense_data:
+            if not expense['amount'] or not expense['split_data']:
+                continue
+                
+            amount = float(expense['amount'])
+            payer_id = expense['payer_id']
+            total_expenses += amount
+            
+            try:
+                split_data = json.loads(expense['split_data']) if isinstance(expense['split_data'], str) else expense['split_data']
+            except (json.JSONDecodeError, TypeError):
+                continue
+            
+            # Find user's share in this expense
+            user_share = split_data.get(user_id, 0)
+            
+            if payer_id == user_id:
+                # User paid - they are owed what others should pay
+                others_total = sum(float(share) for uid, share in split_data.items() if uid != user_id)
+                balance += others_total
+            else:
+                # Someone else paid, user owes their share
+                balance -= float(user_share)
+        
+        # Adjust balance based on settlements
+        # Get all completed settlements for this group where user is involved
+        cursor.execute("""
+            SELECT ss.payer_id, ss.receiver_id, ss.amount
+            FROM simple_settlements ss
+            WHERE ss.group_id = %s AND ss.status = 'completed'
+            AND (ss.payer_id = %s OR ss.receiver_id = %s)
+        """, (group_id, user_id, user_id))
+        
+        settlement_data = cursor.fetchall()
+        
+        for settlement in settlement_data:
+            payer_id = settlement['payer_id']
+            receiver_id = settlement['receiver_id']
+            amount = float(settlement['amount'])
+            
+            if payer_id == user_id:
+                # User paid someone - reduces what they're owed (or increases what they owe)
+                balance -= amount
+            elif receiver_id == user_id:
+                # User received payment - increases what they're owed (or reduces what they owe)
+                balance += amount
+        
+        return balance, total_expenses
+        
+    except Exception as e:
+        print(f"Error calculating group balance: {e}")
+        return 0.0, 0.0
+
 # Advanced budget analytics
 @app.route('/api/budget/overview', methods=['GET'])
 def budget_overview():
-    """Get comprehensive budget analytics with AI insights"""
-    if not services.get('analytics'):
-        return jsonify({'error': 'Analytics service unavailable'}), 503
-    
+    """Get comprehensive budget analytics with real data"""
     try:
         # Authentication
         auth_header = request.headers.get('Authorization')
@@ -2821,25 +2912,208 @@ def budget_overview():
         user_id = payload['user_id']
         period = request.args.get('period', 'month')
         
-        # Get comprehensive budget analysis
-        budget_data = services['analytics'].get_comprehensive_budget_analysis(
-            user_id=user_id,
-            period=period
-        )
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Initialize budget_categories table if not exists
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS budget_categories (
+                id SERIAL PRIMARY KEY,
+                user_id VARCHAR(255) NOT NULL,
+                category VARCHAR(100) NOT NULL,
+                budget_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                spent_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                period VARCHAR(20) NOT NULL DEFAULT 'month',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, category, period)
+            )
+        """)
+        
+        # Calculate actual spending from approved expenses
+        # First get all approved expenses for this user and categorize them
+        cursor.execute("""
+            SELECT ge.amount, ge.description, ge.split_data, ge.created_by as payer_id,
+                   EXTRACT(MONTH FROM ge.expense_date) as expense_month,
+                   EXTRACT(YEAR FROM ge.expense_date) as expense_year
+            FROM group_expenses ge
+            JOIN group_members gm ON ge.group_id = gm.group_id
+            WHERE gm.user_id = %s AND ge.approval_status = 'approved'
+            AND (
+                CASE 
+                    WHEN %s = 'week' THEN ge.expense_date >= NOW() - INTERVAL '7 days'
+                    WHEN %s = 'month' THEN 
+                        EXTRACT(MONTH FROM ge.expense_date) = EXTRACT(MONTH FROM NOW()) 
+                        AND EXTRACT(YEAR FROM ge.expense_date) = EXTRACT(YEAR FROM NOW())
+                    WHEN %s = 'quarter' THEN ge.expense_date >= NOW() - INTERVAL '3 months'
+                    ELSE ge.expense_date >= NOW() - INTERVAL '1 month'
+                END
+            )
+        """, (user_id, period, period, period))
+        
+        expense_data = cursor.fetchall()
+        
+        # Calculate user's actual spending from expenses
+        total_spent = 0.0
+        category_spending = {}
+        
+        for expense in expense_data:
+            if not expense['amount'] or not expense['split_data']:
+                continue
+                
+            try:
+                split_data = json.loads(expense['split_data']) if isinstance(expense['split_data'], str) else expense['split_data']
+                user_share = float(split_data.get(user_id, 0))
+                
+                # Categorize expense based on description keywords
+                description = (expense['description'] or '').lower().strip()
+                category = 'Other'  # Default category
+                
+                # More comprehensive keyword matching
+                food_keywords = ['food', 'restaurant', 'meal', 'lunch', 'dinner', 'breakfast', 'snack', 'eat', 'dining', 'cafe', 'pizza', 'burger', 'biryani', 'swiggy', 'zomato', 'dominos', 'kfc', 'mcdonalds', 'subway', 'starbucks']
+                
+                transport_keywords = ['transport', 'uber', 'ola', 'taxi', 'cab', 'bus', 'train', 'metro', 'auto', 'fuel', 'petrol', 'diesel', 'gas', 'parking', 'toll', 'flight', 'airline', 'ticket', 'travel']
+                
+                entertainment_keywords = ['movie', 'cinema', 'entertainment', 'game', 'gaming', 'party', 'club', 'music', 'concert', 'show', 'theatre', 'netflix', 'spotify', 'youtube', 'book', 'magazine']
+                
+                shopping_keywords = ['shop', 'shopping', 'buy', 'purchase', 'store', 'mall', 'amazon', 'flipkart', 'myntra', 'clothes', 'clothing', 'shoes', 'electronics', 'mobile', 'laptop', 'gadget']
+                
+                grocery_keywords = ['grocery', 'groceries', 'vegetables', 'fruits', 'market', 'supermarket', 'bigbasket', 'grofers', 'fresh', 'dairy', 'milk', 'bread', 'rice', 'wheat', 'provisions']
+                
+                # Check each category (order matters - more specific first)
+                if any(word in description for word in grocery_keywords):
+                    category = 'Groceries'
+                elif any(word in description for word in food_keywords):
+                    category = 'Food'
+                elif any(word in description for word in transport_keywords):
+                    category = 'Transportation'
+                elif any(word in description for word in entertainment_keywords):
+                    category = 'Entertainment' 
+                elif any(word in description for word in shopping_keywords):
+                    category = 'Shopping'
+                
+                # Add debug logging to see what's being categorized
+                print(f"Debug: Description '{description}' -> Category '{category}'")
+                
+                category_spending[category] = category_spending.get(category, 0) + user_share
+                total_spent += user_share
+                
+            except (json.JSONDecodeError, TypeError, ValueError):
+                continue
+        
+        # Get or create budget categories with defaults
+        default_budgets = {
+            'Food': 3000,
+            'Transportation': 1500, 
+            'Entertainment': 1000,
+            'Shopping': 2000,
+            'Groceries': 2500,
+            'Other': 1000
+        }
+        
+        # Get existing budget categories for user
+        cursor.execute("""
+            SELECT category, budget_amount, spent_amount
+            FROM budget_categories
+            WHERE user_id = %s AND period = %s
+        """, (user_id, period))
+        
+        existing_budgets = cursor.fetchall()
+        budget_dict = {b['category']: b for b in existing_budgets}
+        
+        # Update spent amounts and create missing categories
+        categories = []
+        monthly_budget = 0
+        
+        for category, default_budget in default_budgets.items():
+            spent = category_spending.get(category, 0)
+            
+            if category in budget_dict:
+                # Update existing budget with actual spending
+                budget_amount = float(budget_dict[category]['budget_amount'])
+                cursor.execute("""
+                    UPDATE budget_categories 
+                    SET spent_amount = %s, updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = %s AND category = %s AND period = %s
+                """, (spent, user_id, category, period))
+            else:
+                # Create new budget category
+                budget_amount = default_budget
+                cursor.execute("""
+                    INSERT INTO budget_categories (user_id, category, budget_amount, spent_amount, period)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (user_id, category, budget_amount, spent, period))
+            
+            monthly_budget += budget_amount
+            percentage = (spent / budget_amount * 100) if budget_amount > 0 else 0
+            
+            categories.append({
+                'category': category,
+                'name': category,
+                'budget': budget_amount,
+                'budget_amount': budget_amount,
+                'spent': spent,
+                'spent_amount': spent,
+                'percentage': round(percentage, 1)
+            })
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        # Calculate overview
+        remaining = monthly_budget - total_spent
+        overall_percentage = (total_spent / monthly_budget * 100) if monthly_budget > 0 else 0
+        
+        # Generate insights
+        insights = []
+        warnings = []
+        
+        # Check for budget warnings
+        for cat in categories:
+            if cat['percentage'] >= 100:
+                warnings.append(f"🚨 {cat['category']} budget exceeded by ₹{abs(cat['spent'] - cat['budget']):.0f}")
+            elif cat['percentage'] >= 90:
+                warnings.append(f"⚠️ {cat['category']} budget nearly exhausted ({cat['percentage']:.0f}% used)")
+            elif cat['percentage'] >= 75:
+                warnings.append(f"🔶 {cat['category']} budget at {cat['percentage']:.0f}% - consider monitoring spending")
+        
+        # Add general insights
+        if overall_percentage >= 90:
+            insights.append("🚨 You're approaching your overall budget limit!")
+        elif overall_percentage >= 75:
+            insights.append("⚠️ You've used 75% of your monthly budget")
+        else:
+            insights.append("✅ Your spending is within budget limits")
+        
+        # Find highest spending category
+        if categories:
+            highest_category = max(categories, key=lambda x: x['spent'])
+            if highest_category['spent'] > 0:
+                insights.append(f"📊 {highest_category['category']} is your highest expense category")
         
         return jsonify({
             'success': True,
-            'overview': budget_data['overview'],
-            'categories': budget_data.get('categories', []),
-            'trends': budget_data.get('trends', {}),
-            'predictions': budget_data.get('predictions', {}),
-            'recommendations': budget_data.get('recommendations', []),
-            'insights': budget_data.get('insights', [])
+            'overview': {
+                'monthly_budget': monthly_budget,
+                'total_spent': total_spent,
+                'remaining': remaining,
+                'percentage_used': overall_percentage
+            },
+            'categories': categories,
+            'insights': insights,
+            'warnings': warnings,
+            'trends': {},
+            'predictions': {},
+            'recommendations': []
         })
         
     except Exception as e:
         logger.error(f"Budget overview error: {e}")
-        return jsonify({'error': 'Budget overview failed'}), 500
+        return jsonify({'error': 'Budget overview failed', 'details': str(e)}), 500
 
 # Group management endpoints
 @app.route('/api/groups/create', methods=['POST'])
@@ -3149,17 +3423,30 @@ def create_expense():
             conn.close()
             return jsonify({'error': 'Invalid split type'}), 400
         
-        # Create expense record
+        # Create expense record with pending approval status
         cursor.execute("""
-            INSERT INTO group_expenses (expense_id, user_id, group_id, amount, category, title, description, split_data, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO group_expenses (expense_id, user_id, group_id, amount, category, title, description, split_data, created_by, approval_status, settlement_status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', 'unsettled')
+            RETURNING id
         """, (expense_id, user_id, group_id, amount, category, description, description, json.dumps(calculated_splits), user_id))
+        
+        expense_db_id = cursor.fetchone()['id']
+        
+        # Create approval requests for all members except the creator
+        other_members = [member_id for member_id in group_members if member_id != user_id]
+        
+        for member_id in other_members:
+            member_amount = calculated_splits.get(member_id, 0)
+            cursor.execute("""
+                INSERT INTO expense_requests (expense_id, from_user_id, to_user_id, group_id, amount, request_type)
+                VALUES (%s, %s, %s, %s, %s, 'expense_approval')
+            """, (expense_db_id, user_id, member_id, group_id, member_amount))
         
         conn.commit()
         cursor.close()
         conn.close()
         
-        logger.info(f"Expense created successfully: {expense_id} by {user_id}")
+        logger.info(f"Expense created with approval requests: {expense_id} by {user_id}")
         
         return jsonify({
             'success': True,
@@ -3212,11 +3499,11 @@ def get_group_expenses(group_id):
             conn.close()
             return jsonify({'error': 'Access denied - not a group member'}), 403
         
-        # Get all expenses for this group
+        # Get only approved expenses for this group
         cursor.execute("""
             SELECT expense_id, user_id, amount, category, description, expense_date as date, split_data
             FROM group_expenses 
-            WHERE group_id = %s
+            WHERE group_id = %s AND approval_status = 'approved'
             ORDER BY expense_date DESC
         """, (group_id,))
         
@@ -3273,14 +3560,14 @@ def get_dashboard_summary():
         
         cursor = conn.cursor()
         
-        # Get user's balance calculations from all groups
+        # Get user's balance calculations from all groups (only approved expenses)
         cursor.execute("""
             SELECT 
                 g.id as group_id, g.name as group_name,
                 e.expense_id, e.user_id as payer, e.amount, e.split_data, e.description, e.expense_date as date
             FROM expense_groups g
             JOIN group_members gm ON g.id = gm.group_id
-            LEFT JOIN group_expenses e ON g.id = e.group_id
+            LEFT JOIN group_expenses e ON g.id = e.group_id AND e.approval_status = 'approved'
             WHERE gm.user_id = %s
             ORDER BY COALESCE(e.expense_date, g.created_at) DESC
         """, (user_id,))
@@ -3772,7 +4059,7 @@ def get_user_settlements():
         cursor.execute("""
             SELECT s.*, g.name as group_name
             FROM settlements s
-            LEFT JOIN groups g ON s.group_id = g.group_id
+            LEFT JOIN expense_groups g ON s.group_id = g.group_id
             WHERE s.payer_id = %s OR s.receiver_id = %s
             ORDER BY s.created_at DESC
         """, (user_id, user_id))
@@ -3804,6 +4091,482 @@ def get_user_settlements():
     except Exception as e:
         logger.error(f"Get settlements error: {e}")
         return jsonify({'error': 'Failed to get settlements'}), 500
+
+# New Expense and Settlement Approval System
+@app.route('/api/requests/pending', methods=['GET'])
+def get_pending_requests():
+    """Get all pending requests for the current user (both expense approvals and settlements)"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get pending expense approval requests
+        cursor.execute("""
+            SELECT er.*, ge.title, ge.description, ge.amount as total_amount, 
+                   u.username as from_username, u.full_name as from_full_name,
+                   eg.name as group_name
+            FROM expense_requests er
+            JOIN group_expenses ge ON er.expense_id = ge.id
+            JOIN users u ON er.from_user_id = u.id
+            JOIN expense_groups eg ON er.group_id = eg.id
+            WHERE er.to_user_id = %s AND er.status = 'pending'
+            ORDER BY er.created_at DESC
+        """, (user_id,))
+        
+        expense_requests = cursor.fetchall()
+        
+        # Get pending settlement requests
+        cursor.execute("""
+            SELECT sr.*, u.username as from_username, u.full_name as from_full_name,
+                   eg.name as group_name
+            FROM settlement_requests sr
+            JOIN users u ON sr.from_user_id = u.id
+            JOIN expense_groups eg ON sr.group_id = eg.id
+            WHERE sr.to_user_id = %s AND sr.status = 'pending'
+            ORDER BY sr.created_at DESC
+        """, (user_id,))
+        
+        settlement_requests = cursor.fetchall()
+        
+        cursor.close()
+        conn.close()
+        
+        expense_requests_data = []
+        for req in expense_requests:
+            expense_requests_data.append({
+                'id': req['id'],
+                'type': 'expense_approval',
+                'expense_id': req['expense_id'],
+                'from_user_id': req['from_user_id'],
+                'from_username': req['from_username'],
+                'from_full_name': req['from_full_name'],
+                'group_name': req['group_name'],
+                'expense_title': req['title'],
+                'expense_description': req['description'],
+                'total_amount': float(req['total_amount']),
+                'your_share': float(req['amount']),
+                'created_at': req['created_at'].isoformat() if req['created_at'] else None
+            })
+        
+        settlement_requests_data = []
+        for req in settlement_requests:
+            settlement_requests_data.append({
+                'id': req['id'],
+                'type': 'settlement',
+                'from_user_id': req['from_user_id'],
+                'from_username': req['from_username'],
+                'from_full_name': req['from_full_name'],
+                'group_name': req['group_name'],
+                'amount': float(req['amount']),
+                'created_at': req['created_at'].isoformat() if req['created_at'] else None
+            })
+        
+        return jsonify({
+            'success': True,
+            'expense_requests': expense_requests_data,
+            'settlement_requests': settlement_requests_data,
+            'total_pending': len(expense_requests_data) + len(settlement_requests_data)
+        })
+        
+    except Exception as e:
+        logger.error(f"Get pending requests error: {e}")
+        return jsonify({'error': 'Failed to get pending requests'}), 500
+
+@app.route('/api/requests/expense/<request_id>/approve', methods=['POST'])
+def approve_expense_request(request_id):
+    """Approve an expense request"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get the request details
+        cursor.execute("""
+            SELECT er.*, ge.id as expense_id
+            FROM expense_requests er
+            JOIN group_expenses ge ON er.expense_id = ge.id
+            WHERE er.id = %s AND er.to_user_id = %s AND er.status = 'pending'
+        """, (request_id, user_id))
+        
+        request_data = cursor.fetchone()
+        if not request_data:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Request not found or already processed'}), 404
+        
+        # Update request status
+        cursor.execute("""
+            UPDATE expense_requests 
+            SET status = 'accepted', responded_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+        """, (request_id,))
+        
+        # Check if all requests for this expense are approved
+        cursor.execute("""
+            SELECT COUNT(*) as total, COUNT(CASE WHEN status = 'accepted' THEN 1 END) as approved
+            FROM expense_requests 
+            WHERE expense_id = %s
+        """, (request_data['expense_id'],))
+        
+        approval_status = cursor.fetchone()
+        
+        # Update expense approval status
+        if approval_status['total'] == approval_status['approved']:
+            cursor.execute("""
+                UPDATE group_expenses 
+                SET approval_status = 'approved'
+                WHERE id = %s
+            """, (request_data['expense_id'],))
+        else:
+            cursor.execute("""
+                UPDATE group_expenses 
+                SET approval_status = 'partial_approved'
+                WHERE id = %s
+            """, (request_data['expense_id'],))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Expense approved successfully',
+            'request_id': request_id
+        })
+        
+    except Exception as e:
+        logger.error(f"Approve expense request error: {e}")
+        return jsonify({'error': 'Failed to approve expense request'}), 500
+
+@app.route('/api/requests/settlement/<request_id>/approve', methods=['POST'])
+def approve_settlement_request(request_id):
+    """Approve a settlement request"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get the request details
+        cursor.execute("""
+            SELECT * FROM settlement_requests
+            WHERE id = %s AND to_user_id = %s AND status = 'pending'
+        """, (request_id, user_id))
+        
+        request_data = cursor.fetchone()
+        if not request_data:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Settlement request not found or already processed'}), 404
+        
+        # Update request status
+        cursor.execute("""
+            UPDATE settlement_requests 
+            SET status = 'accepted', responded_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+        """, (request_id,))
+        
+        # Create simple settlements table if it doesn't exist
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS simple_settlements (
+                id SERIAL PRIMARY KEY,
+                settlement_id VARCHAR(255) UNIQUE NOT NULL,
+                payer_id VARCHAR(255) NOT NULL,
+                receiver_id VARCHAR(255) NOT NULL,
+                amount DECIMAL(10,2) NOT NULL,
+                group_id VARCHAR(255),
+                status VARCHAR(20) DEFAULT 'completed',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        # Create actual settlement record in simple_settlements table
+        settlement_id = f"stl_{uuid.uuid4().hex[:8]}_{int(datetime.now().timestamp())}"
+        cursor.execute("""
+            INSERT INTO simple_settlements (settlement_id, payer_id, receiver_id, amount, group_id, status)
+            VALUES (%s, %s, %s, %s, %s, 'completed')
+        """, (settlement_id, request_data['to_user_id'], request_data['from_user_id'], 
+              request_data['amount'], request_data['group_id']))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Settlement approved successfully',
+            'request_id': request_id,
+            'settlement_id': settlement_id
+        })
+        
+    except Exception as e:
+        logger.error(f"Approve settlement request error: {e}")
+        return jsonify({'error': 'Failed to approve settlement request'}), 500
+
+@app.route('/api/requests/sent', methods=['GET'])
+def get_sent_requests():
+    """Get all requests sent by current user with status"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get sent expense approval requests
+        cursor.execute("""
+            SELECT er.*, ge.title, ge.description, ge.amount as total_amount,
+                   u.username as to_username, u.full_name as to_full_name,
+                   eg.name as group_name
+            FROM expense_requests er
+            JOIN group_expenses ge ON er.expense_id = ge.id
+            JOIN users u ON er.to_user_id = u.id
+            JOIN expense_groups eg ON er.group_id = eg.id
+            WHERE er.from_user_id = %s
+            ORDER BY er.created_at DESC
+        """, (user_id,))
+        
+        sent_expense_requests = cursor.fetchall()
+        
+        # Get sent settlement requests
+        cursor.execute("""
+            SELECT sr.*, u.username as to_username, u.full_name as to_full_name,
+                   eg.name as group_name
+            FROM settlement_requests sr
+            JOIN users u ON sr.to_user_id = u.id
+            JOIN expense_groups eg ON sr.group_id = eg.id
+            WHERE sr.from_user_id = %s
+            ORDER BY sr.created_at DESC
+        """, (user_id,))
+        
+        sent_settlement_requests = cursor.fetchall()
+        
+        cursor.close()
+        conn.close()
+        
+        expense_requests_data = []
+        for req in sent_expense_requests:
+            expense_requests_data.append({
+                'id': req['id'],
+                'type': 'expense_approval',
+                'expense_id': req['expense_id'],
+                'to_user_id': req['to_user_id'],
+                'to_username': req['to_username'],
+                'to_full_name': req['to_full_name'],
+                'group_name': req['group_name'],
+                'expense_title': req['title'],
+                'expense_description': req['description'],
+                'total_amount': float(req['total_amount']),
+                'their_share': float(req['amount']),
+                'status': req['status'],
+                'created_at': req['created_at'].isoformat() if req['created_at'] else None,
+                'responded_at': req['responded_at'].isoformat() if req['responded_at'] else None
+            })
+        
+        settlement_requests_data = []
+        for req in sent_settlement_requests:
+            settlement_requests_data.append({
+                'id': req['id'],
+                'type': 'settlement',
+                'to_user_id': req['to_user_id'],
+                'to_username': req['to_username'],
+                'to_full_name': req['to_full_name'],
+                'group_name': req['group_name'],
+                'amount': float(req['amount']),
+                'status': req['status'],
+                'created_at': req['created_at'].isoformat() if req['created_at'] else None,
+                'responded_at': req['responded_at'].isoformat() if req['responded_at'] else None
+            })
+        
+        return jsonify({
+            'success': True,
+            'sent_expense_requests': expense_requests_data,
+            'sent_settlement_requests': settlement_requests_data,
+            'total_sent': len(expense_requests_data) + len(settlement_requests_data)
+        })
+        
+    except Exception as e:
+        logger.error(f"Get sent requests error: {e}")
+        return jsonify({'error': 'Failed to get sent requests'}), 500
+
+@app.route('/api/requests/expense/<expense_id>/cancel', methods=['DELETE'])
+def cancel_expense_requests(expense_id):
+    """Cancel all pending requests for a specific expense"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify user created this expense
+        cursor.execute("""
+            SELECT id FROM group_expenses 
+            WHERE id = %s AND created_by = %s
+        """, (expense_id, user_id))
+        
+        expense = cursor.fetchone()
+        if not expense:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Expense not found or not authorized'}), 404
+        
+        # Delete all pending requests for this expense
+        cursor.execute("""
+            DELETE FROM expense_requests 
+            WHERE expense_id = %s AND status = 'pending'
+        """, (expense_id,))
+        
+        deleted_count = cursor.rowcount
+        
+        # Delete the expense itself
+        cursor.execute("""
+            DELETE FROM group_expenses WHERE id = %s
+        """, (expense_id,))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': f'Expense cancelled and {deleted_count} pending requests removed',
+            'cancelled_requests': deleted_count
+        })
+        
+    except Exception as e:
+        logger.error(f"Cancel expense requests error: {e}")
+        return jsonify({'error': 'Failed to cancel expense requests'}), 500
+
+@app.route('/api/settlements/request', methods=['POST'])
+def create_settlement_request():
+    """Create a settlement request to another user"""
+    try:
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        data = request.get_json()
+        
+        if not data:
+            return jsonify({'error': 'Request data is required'}), 400
+        
+        to_user_id = data.get('to_user_id')
+        amount = data.get('amount')
+        group_id = data.get('group_id')
+        
+        if not to_user_id or not amount or amount <= 0 or not group_id:
+            return jsonify({'error': 'Valid to_user_id, amount, and group_id required'}), 400
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Verify both users are in the group
+        cursor.execute("""
+            SELECT COUNT(*) as count FROM group_members 
+            WHERE group_id = %s AND user_id IN (%s, %s)
+        """, (group_id, user_id, to_user_id))
+        
+        member_count = cursor.fetchone()['count']
+        if member_count != 2:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Both users must be members of the group'}), 400
+        
+        # Create settlement request
+        cursor.execute("""
+            INSERT INTO settlement_requests (from_user_id, to_user_id, group_id, amount)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (from_user_id, to_user_id, group_id) 
+            DO UPDATE SET amount = EXCLUDED.amount, created_at = CURRENT_TIMESTAMP, status = 'pending', responded_at = NULL
+            RETURNING id
+        """, (user_id, to_user_id, group_id, amount))
+        
+        request_id = cursor.fetchone()['id']
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'settlement_request_id': request_id,
+            'message': 'Settlement request created successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Create settlement request error: {e}")
+        return jsonify({'error': 'Failed to create settlement request'}), 500
 
 # Budget management endpoints
 @app.route('/api/budget/categories', methods=['POST'])
@@ -3839,6 +4602,21 @@ def create_budget_category():
         
         cursor = conn.cursor()
         
+        # Ensure budget_categories table exists
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS budget_categories (
+                id SERIAL PRIMARY KEY,
+                user_id VARCHAR(255) NOT NULL,
+                category VARCHAR(100) NOT NULL,
+                budget_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                spent_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                period VARCHAR(20) NOT NULL DEFAULT 'month',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_id, category, period)
+            )
+        """)
+        
         # Create or update budget category
         cursor.execute("""
             INSERT INTO budget_categories (user_id, category, budget_amount, period)
@@ -3861,6 +4639,149 @@ def create_budget_category():
     except Exception as e:
         logger.error(f"Budget category creation error: {e}")
         return jsonify({'error': 'Failed to create budget category'}), 500
+
+@app.route('/api/budget/categories', methods=['GET'])
+def get_budget_categories():
+    """Get user's budget categories"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        period = request.args.get('period', 'month')
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get budget categories
+        cursor.execute("""
+            SELECT category, budget_amount, spent_amount, period, created_at, updated_at
+            FROM budget_categories
+            WHERE user_id = %s AND period = %s
+            ORDER BY category ASC
+        """, (user_id, period))
+        
+        categories = cursor.fetchall()
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'categories': [
+                {
+                    'category': cat['category'],
+                    'budget_amount': float(cat['budget_amount']),
+                    'spent_amount': float(cat['spent_amount']),
+                    'percentage': (float(cat['spent_amount']) / float(cat['budget_amount']) * 100) if cat['budget_amount'] > 0 else 0,
+                    'period': cat['period'],
+                    'created_at': cat['created_at'].isoformat() if cat['created_at'] else None,
+                    'updated_at': cat['updated_at'].isoformat() if cat['updated_at'] else None
+                } for cat in categories
+            ]
+        })
+        
+    except Exception as e:
+        logger.error(f"Get budget categories error: {e}")
+        return jsonify({'error': 'Failed to get budget categories'}), 500
+
+@app.route('/api/budget/categories/<category>', methods=['DELETE'])
+def delete_budget_category(category):
+    """Delete a budget category"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        period = request.args.get('period', 'month')
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Delete budget category
+        cursor.execute("""
+            DELETE FROM budget_categories
+            WHERE user_id = %s AND category = %s AND period = %s
+        """, (user_id, category, period))
+        
+        rows_affected = cursor.rowcount
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        if rows_affected == 0:
+            return jsonify({'error': 'Budget category not found'}), 404
+        
+        return jsonify({
+            'success': True,
+            'message': 'Budget category deleted successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Delete budget category error: {e}")
+        return jsonify({'error': 'Failed to delete budget category'}), 500
+
+@app.route('/api/budget/reset', methods=['POST'])
+def reset_budget():
+    """Reset all budget categories to default values"""
+    try:
+        # Authentication
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        payload = auth_manager.verify_token(token) if auth_manager else None
+        if not payload:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        user_id = payload['user_id']
+        period = request.json.get('period', 'month') if request.json else 'month'
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Delete existing budget categories for this period
+        cursor.execute("""
+            DELETE FROM budget_categories
+            WHERE user_id = %s AND period = %s
+        """, (user_id, period))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'message': 'Budget categories reset successfully'
+        })
+        
+    except Exception as e:
+        logger.error(f"Reset budget error: {e}")
+        return jsonify({'error': 'Failed to reset budget'}), 500
 
 # WebSocket events for real-time updates
 @socketio.on('connect')
