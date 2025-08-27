@@ -30,6 +30,8 @@ from services.trust_layer import SettleCoinTrustLayer
 from services.spending_analytics_service import SpendingAnalyticsService
 from services.enhanced_chat_agent import EnhancedChatAgent
 from services.voice_enhanced_agent import VoiceEnhancedAgent
+from services.world_class_agent import get_world_class_agent
+from services.intelligent_agent import get_intelligent_agent
 
 # Import functional services
 from core_services import FunctionalTrustLayer, FunctionalOrderTracking, FunctionalAnalytics
@@ -108,6 +110,33 @@ try:
         import openai
         services['openai_client'] = openai.OpenAI(api_key=openai_key)
         logger.info("✅ OpenAI client initialized")
+        
+        # Initialize World-Class Agent with all capabilities
+        try:
+            services['world_class_agent'] = get_world_class_agent(
+                openai_key=openai_key,
+                postgres_url=os.getenv('DATABASE_URL') or os.getenv('NEON_DATABASE_URL'),
+                neo4j_uri=os.getenv('NEO4J_URI'),
+                neo4j_user=os.getenv('NEO4J_USER'),
+                neo4j_password=os.getenv('NEO4J_PASSWORD')
+            )
+            
+            # Initialize intelligent agent (new improved system)
+            try:
+                services['intelligent_agent'] = get_intelligent_agent(
+                    openai_key=openai_key,
+                    postgres_url=os.getenv('DATABASE_URL') or os.getenv('NEON_DATABASE_URL')
+                )
+                logger.info("✅ Intelligent Agent initialized successfully")
+            except Exception as e:
+                logger.error(f"❌ Intelligent Agent failed to initialize: {e}")
+                services['intelligent_agent'] = None
+                
+            logger.info("✅ World-Class Agent initialized with full capabilities")
+        except Exception as e:
+            logger.warning(f"World-Class Agent failed to initialize: {e}")
+            # Fallback to basic agent
+            services['world_class_agent'] = None
     
     # Try to initialize advanced services, but don't fail if they can't
     try:
@@ -1873,37 +1902,86 @@ def process_voice():
             return jsonify({'error': 'Invalid token'}), 401
         
         user_id = payload['user_id']
+        conversation_id = request.form.get('conversation_id', '')
         
         # Get input (audio file or text)
         audio_file = request.files.get('audio')
         text_input = request.form.get('text', '')
         
-        voice_processor = services['voice']
         transcript = ""
         
         # Process audio if provided
         if audio_file:
-            # Use asyncio to handle async function
-            import asyncio
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                transcription_result = loop.run_until_complete(
-                    voice_processor.speech_to_text(audio_file)
-                )
-                if transcription_result['success']:
-                    transcript = transcription_result['transcript']
-                else:
-                    return jsonify({'error': f"Speech recognition failed: {transcription_result.get('error', 'Unknown error')}"}), 500
-            finally:
-                loop.close()
+            if services.get('voice'):
+                voice_processor = services['voice']
+                # Use asyncio to handle async function
+                import asyncio
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    transcription_result = loop.run_until_complete(
+                        voice_processor.speech_to_text(audio_file)
+                    )
+                    if transcription_result['success']:
+                        transcript = transcription_result['transcript']
+                    else:
+                        return jsonify({'error': f"Speech recognition failed: {transcription_result.get('error', 'Unknown error')}"}), 500
+                finally:
+                    loop.close()
+            else:
+                # Fallback: use OpenAI Whisper directly
+                try:
+                    import tempfile
+                    import os
+                    
+                    # Save audio file temporarily
+                    with tempfile.NamedTemporaryFile(delete=False, suffix='.wav') as temp_file:
+                        audio_file.save(temp_file.name)
+                        temp_file_path = temp_file.name
+                    
+                    # Use OpenAI Whisper
+                    with open(temp_file_path, 'rb') as audio:
+                        transcript_response = services['openai_client'].audio.transcriptions.create(
+                            model="whisper-1",
+                            file=audio,
+                            response_format="text"
+                        )
+                        transcript = transcript_response.strip()
+                    
+                    # Clean up
+                    os.unlink(temp_file_path)
+                    
+                except Exception as e:
+                    return jsonify({'error': f"Speech recognition failed: {str(e)}"}), 500
         elif text_input:
             transcript = text_input
         else:
             return jsonify({'error': 'Either audio file or text input is required'}), 400
         
-        # Process the transcript using intelligent chat
-        ai_response, actions, suggestions = process_intelligent_chat(transcript, user_id, services)
+        # Process the transcript using world-class agent or fallback
+        world_class_agent = services.get('world_class_agent')
+        
+        if world_class_agent:
+            # Use world-class agent for processing
+            import asyncio
+            
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+            
+            agent_response = loop.run_until_complete(
+                world_class_agent.process_conversation(user_id, transcript, conversation_id)
+            )
+            
+            ai_response = agent_response.get('response', 'I heard your voice message!')
+            actions = agent_response.get('actions', [])
+            suggestions = agent_response.get('suggestions', [])
+            conversation_id = agent_response.get('conversation_id', conversation_id)
+        else:
+            # Fallback to basic processing
+            ai_response, actions, suggestions = process_intelligent_chat(transcript, user_id, services)
         
         # Create enhanced response
         system_prompt = f"""You are FinVoice, an AI-powered voice commerce assistant with comprehensive capabilities.
@@ -1952,6 +2030,11 @@ def process_voice():
         return jsonify({
             'success': True,
             'transcript': transcript,
+            'conversation_id': conversation_id,
+            'intent': agent_response.get('intent') if world_class_agent else None,
+            'entities': agent_response.get('entities', {}) if world_class_agent else {},
+            'actions_performed': actions,
+            'context_used': agent_response.get('context_used', 0) if world_class_agent else 0,
             'response': response_text,
             'audio_response': audio_url,
             'actions_performed': actions,
@@ -1965,7 +2048,7 @@ def process_voice():
 # Enhanced chat with function calling and RAG
 @app.route('/api/conversation/text', methods=['POST'])
 def process_text():
-    """Process text chat with AI capabilities"""
+    """Process text chat with world-class AI agent"""
     if not services.get('openai_client'):
         return jsonify({'error': 'AI service unavailable'}), 503
     
@@ -1992,7 +2075,75 @@ def process_text():
         if not user_input:
             return jsonify({'error': 'Message is required'}), 400
         
-        # Get AI response using OpenAI directly
+        # Use Intelligent Agent (new improved system) if available, fallback to world-class agent
+        intelligent_agent = services.get('intelligent_agent')
+        world_class_agent = services.get('world_class_agent')
+        
+        logger.info(f"🤖 Agent selection: intelligent_agent={intelligent_agent is not None}, world_class_agent={world_class_agent is not None}")
+        
+        if intelligent_agent:
+            # Process with new intelligent agent (OpenAI function calling)
+            import asyncio
+            
+            if asyncio.iscoroutinefunction(intelligent_agent.process_conversation):
+                try:
+                    loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                
+                response_data = loop.run_until_complete(
+                    intelligent_agent.process_conversation(user_id, user_input)
+                )
+            else:
+                response_data = intelligent_agent.process_conversation(user_id, user_input)
+                
+            logger.info(f"Intelligent agent response: {response_data.get('intent', 'unknown')}")
+            
+            return jsonify({
+                'response': response_data['response'],
+                'intent': response_data.get('intent', 'unknown'),
+                'entities': response_data.get('entities', {}),
+                'actions': response_data.get('actions', []),
+                'suggestions': response_data.get('suggestions', []),
+                'success': response_data.get('success', True),
+                'conversation_id': conversation_id or str(uuid.uuid4()),
+                'function_called': response_data.get('function_called'),
+                'function_result': response_data.get('function_result')
+            })
+            
+        elif world_class_agent:
+            # Process with world-class agent (includes all capabilities)
+            import asyncio
+            
+            if asyncio.iscoroutinefunction(world_class_agent.process_conversation):
+                # Create event loop if needed
+                try:
+                    loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                
+                # Run the async function
+                agent_response = loop.run_until_complete(
+                    world_class_agent.process_conversation(user_id, user_input, conversation_id)
+                )
+            else:
+                agent_response = world_class_agent.process_conversation(user_id, user_input, conversation_id)
+            
+            return jsonify({
+                'success': agent_response.get('success', True),
+                'response': agent_response.get('response', 'I\'m here to help!'),
+                'suggestions': agent_response.get('suggestions', []),
+                'conversation_id': agent_response.get('conversation_id'),
+                'actions_performed': agent_response.get('actions', []),
+                'intent': agent_response.get('intent'),
+                'entities': agent_response.get('entities'),
+                'context_used': agent_response.get('context_used', 0),
+                'agent_type': 'world_class'
+            })
+        
+        # Fallback to basic AI if world-class agent not available
         openai_client = services['openai_client']
         
         # Get conversation context from RAG
@@ -2736,7 +2887,7 @@ def get_groups():
         if not conn:
             return jsonify({'error': 'Database connection failed'}), 500
         
-        cursor = conn.cursor()
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
         
         # Simple query to get user's groups without complex joins
         cursor.execute("""
