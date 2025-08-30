@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { API_ENDPOINTS, apiCall } from '../config/api';
+import { getAuthToken } from '../utils/auth';
 
 interface Message {
   id: string;
@@ -23,28 +24,28 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ user }) => {
     {
       id: '1',
       sender: 'assistant',
-      message: `👋 Hi ${user.username}! I'm your World-Class AI Assistant with advanced contextual understanding and full database autonomy.
+      message: `Hi ${user.username}! I'm your World-Class AI Assistant with advanced contextual understanding and full database autonomy.
 
-🧠 **Advanced Capabilities:**
+**Advanced Capabilities:**
 • **Contextual Memory**: I remember our last 10-15 conversations and learn from your preferences
 • **Database Operations**: I can directly add expenses, create groups, split bills, and manage your finances
 • **Smart Understanding**: I understand complex requests and ask for clarification when needed
 • **Multimodal Support**: Text, voice, and future image understanding
 • **Real-time Actions**: I perform actions immediately and confirm what I've done
 
-💰 **Financial Management:**
+**Financial Management:**
 • Add and categorize your expenses automatically
 • Create and manage expense groups with friends
 • Split bills intelligently and create settlement requests
 • Track your financial health with comprehensive analytics
 
-🤝 **Group & Social Features:**
+**Group & Social Features:**
 • Create groups and add friends seamlessly
 • Split expenses fairly among group members
 • Send and track settlement requests
 • Manage group finances with transparency
 
-🎯 **Just tell me what you need! Examples:**
+**Just tell me what you need! Examples:**
 • "Add ₹500 expense for dinner"
 • "Create a group called College Friends"
 • "Split ₹2000 with my roommates"
@@ -228,28 +229,28 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
   // Enhanced send message with voice support
   const sendVoiceMessage = async (audioBlob: Blob) => {
     setIsLoading(true);
-    
+
     try {
       const formData = new FormData();
       formData.append('audio', audioBlob, 'voice-message.webm');
       formData.append('conversation_id', conversationId);
-      
+
       const response = await fetch('/api/conversation/voice', {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: formData
       });
 
       if (response.ok) {
         const data = await response.json();
-        
+
         // Update conversation ID from response if provided
         if (data.conversation_id && data.conversation_id !== conversationId) {
           setConversationId(data.conversation_id);
         }
-        
+
         // Add transcribed user message
         const userMessage: Message = {
           id: Date.now().toString(),
@@ -268,7 +269,7 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
           timestamp: new Date().toISOString(),
           suggestions: data.suggestions || [
             'Add another expense',
-            'Check my balance', 
+            'Check my balance',
             'Create a group',
             'Split an expense'
           ],
@@ -310,14 +311,14 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
       display: 'flex',
       flexDirection: 'column',
       height: 'calc(100vh - 120px)', // Adjust for header and nav
-      backgroundColor: '#0a0a0a'
+      backgroundColor: '#0F0F0F'
     }}>
       {/* Messages Area */}
       <div style={{
         flex: 1,
         padding: '20px',
         overflowY: 'auto',
-        backgroundColor: '#0a0a0a'
+        backgroundColor: '#0F0F0F'
       }}>
         {messages.map((message) => (
           <div
@@ -334,65 +335,68 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
               width: '40px',
               height: '40px',
               borderRadius: '50%',
-              backgroundColor: message.sender === 'user' ? '#e94560' : '#00d4aa',
+              backgroundColor: message.sender === 'user' ? '#8B5CF6' : '#A855F7',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               marginLeft: message.sender === 'user' ? '10px' : '0',
               marginRight: message.sender === 'assistant' ? '10px' : '0',
-              fontSize: '18px'
+              fontSize: '18px',
+              color: '#FFFFFF',
+              fontWeight: 'bold'
             }}>
-              {message.sender === 'user' ? '👤' : '🤖'}
+              {message.sender === 'user' ? 'U' : 'AI'}
             </div>
 
             {/* Message Content */}
             <div style={{
               maxWidth: '70%',
-              backgroundColor: message.sender === 'user' ? '#1a1a1a' : '#333',
-              padding: '12px 16px',
+              backgroundColor: message.sender === 'user' ? '#1A1A1A' : '#2A2A2A',
+              padding: '14px 18px',
               borderRadius: '12px',
-              color: '#fff'
+              color: '#FFFFFF',
+              fontSize: '16px'
             }}>
               <div style={{ marginBottom: '5px' }}>{message.message}</div>
-              
+
               {/* Enhanced metadata for assistant messages */}
               {message.sender === 'assistant' && (message.actions || message.intent || message.contextUsed) && (
-                <div style={{ 
-                  marginTop: '8px', 
-                  padding: '6px 8px', 
-                  backgroundColor: '#0a0a0a', 
-                  borderRadius: '4px',
-                  fontSize: '11px',
-                  color: '#888'
+                <div style={{
+                  marginTop: '8px',
+                  padding: '8px 10px',
+                  backgroundColor: '#0F0F0F',
+                  borderRadius: '6px',
+                  fontSize: '12px',
+                  color: '#9CA3AF'
                 }}>
                   {message.actions && message.actions.length > 0 && (
-                    <div style={{ marginBottom: '2px' }}>
-                      🔧 Actions: {message.actions.join(', ')}
+                    <div style={{ marginBottom: '3px' }}>
+                      Actions: {message.actions.join(', ')}
                     </div>
                   )}
                   {message.intent && (
-                    <div style={{ marginBottom: '2px' }}>
-                      🎯 Intent: {message.intent}
+                    <div style={{ marginBottom: '3px' }}>
+                      Intent: {message.intent}
                     </div>
                   )}
                   {message.contextUsed && message.contextUsed > 0 && (
-                    <div style={{ marginBottom: '2px' }}>
-                      🧠 Context: Used {message.contextUsed} previous messages
+                    <div style={{ marginBottom: '3px' }}>
+                      Context: Used {message.contextUsed} previous messages
                     </div>
                   )}
                   {message.entities && Object.keys(message.entities).length > 0 && (
                     <div>
-                      📝 Entities: {Object.keys(message.entities).join(', ')}
+                      Entities: {Object.keys(message.entities).join(', ')}
                     </div>
                   )}
                 </div>
               )}
-              
+
               <div style={{
                 fontSize: '12px',
-                color: '#888',
+                color: '#9CA3AF',
                 textAlign: message.sender === 'user' ? 'right' : 'left',
-                marginTop: '5px'
+                marginTop: '8px'
               }}>
                 {new Date(message.timestamp).toLocaleTimeString()}
               </div>
@@ -405,14 +409,15 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
                       key={index}
                       onClick={() => handleSuggestionClick(suggestion)}
                       style={{
-                        backgroundColor: '#00d4aa',
-                        color: '#0a0a0a',
+                        backgroundColor: '#8B5CF6',
+                        color: '#FFFFFF',
                         border: 'none',
-                        padding: '6px 12px',
+                        padding: '8px 14px',
                         borderRadius: '16px',
-                        margin: '2px',
-                        fontSize: '12px',
-                        cursor: 'pointer'
+                        margin: '3px',
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                        fontWeight: '500'
                       }}
                     >
                       {suggestion}
@@ -434,27 +439,30 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
               width: '40px',
               height: '40px',
               borderRadius: '50%',
-              backgroundColor: '#00d4aa',
+              backgroundColor: '#A855F7',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               marginRight: '10px',
-              fontSize: '18px'
+              fontSize: '18px',
+              color: '#FFFFFF',
+              fontWeight: 'bold'
             }}>
-              🤖
+              AI
             </div>
             <div style={{
-              backgroundColor: '#333',
-              padding: '12px 16px',
+              backgroundColor: '#2A2A2A',
+              padding: '14px 18px',
               borderRadius: '12px',
-              color: '#fff'
+              color: '#FFFFFF',
+              fontSize: '16px'
             }}>
               <div style={{ display: 'flex', alignItems: 'center' }}>
                 <div style={{ marginRight: '10px' }}>Thinking...</div>
                 <div style={{
                   width: '20px',
                   height: '20px',
-                  border: '2px solid #00d4aa',
+                  border: '2px solid #8B5CF6',
                   borderTop: '2px solid transparent',
                   borderRadius: '50%',
                   animation: 'spin 1s linear infinite'
@@ -470,26 +478,26 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
       {/* Input Area */}
       <div style={{
         padding: '20px',
-        backgroundColor: '#1a1a1a',
-        borderTop: '1px solid #333'
+        backgroundColor: '#1A1A1A',
+        borderTop: '1px solid #374151'
       }}>
         {/* Voice Listening Indicator */}
         {isListening && (
           <div style={{
-            backgroundColor: '#ff4444',
-            color: '#fff',
-            padding: '8px 16px',
-            borderRadius: '6px',
-            marginBottom: '10px',
+            backgroundColor: '#DC2626',
+            color: '#FFFFFF',
+            padding: '10px 18px',
+            borderRadius: '8px',
+            marginBottom: '12px',
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
-            fontSize: '14px'
+            gap: '10px',
+            fontSize: '16px'
           }}>
             <div style={{
-              width: '8px',
-              height: '8px',
-              backgroundColor: '#fff',
+              width: '10px',
+              height: '10px',
+              backgroundColor: '#FFFFFF',
               borderRadius: '50%',
               animation: 'pulse 1s infinite'
             }}></div>
@@ -506,12 +514,12 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
             disabled={isLoading || isListening}
             style={{
               flex: 1,
-              padding: '12px 16px',
-              backgroundColor: isListening ? '#333' : '#0a0a0a',
-              border: `1px solid ${isListening ? '#00d4aa' : '#333'}`,
+              padding: '14px 18px',
+              backgroundColor: isListening ? '#2A2A2A' : '#0F0F0F',
+              border: `1px solid ${isListening ? '#8B5CF6' : '#374151'}`,
               borderRadius: '8px',
-              color: '#fff',
-              fontSize: '14px'
+              color: '#FFFFFF',
+              fontSize: '16px'
             }}
           />
           <button
@@ -519,9 +527,9 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
             onClick={toggleVoiceRecording}
             disabled={isLoading}
             style={{
-              padding: '12px',
-              backgroundColor: isRecording ? '#ff4444' : '#00d4aa',
-              color: '#fff',
+              padding: '14px',
+              backgroundColor: isRecording ? '#DC2626' : '#8B5CF6',
+              color: '#FFFFFF',
               border: 'none',
               borderRadius: '8px',
               cursor: isLoading ? 'not-allowed' : 'pointer',
@@ -529,23 +537,25 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
               minWidth: '48px',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center'
+              justifyContent: 'center',
+              fontWeight: '500'
             }}
             title={isRecording ? 'Stop recording' : 'Start voice recording'}
           >
-            {isRecording ? '🛑' : '🎤'}
+            {isRecording ? '⏹' : '🎤'}
           </button>
           <button
             type="submit"
             disabled={isLoading || !inputValue.trim()}
             style={{
-              padding: '12px 20px',
-              backgroundColor: isLoading || !inputValue.trim() ? '#666' : '#e94560',
-              color: '#fff',
+              padding: '14px 24px',
+              backgroundColor: isLoading || !inputValue.trim() ? '#6B7280' : '#8B5CF6',
+              color: '#FFFFFF',
               border: 'none',
               borderRadius: '8px',
               cursor: isLoading || !inputValue.trim() ? 'not-allowed' : 'pointer',
-              fontSize: '14px'
+              fontSize: '16px',
+              fontWeight: '500'
             }}
           >
             {isLoading ? '...' : 'Send'}
@@ -556,34 +566,35 @@ I'll ask follow-up questions if needed and perform actions instantly. What would
         <div style={{
           marginTop: '15px',
           display: 'flex',
-          gap: '8px',
+          gap: '10px',
           flexWrap: 'wrap'
         }}>
           {[
-            '🍕 Order pizza for my group',
-            '🚗 Book a cab',
-            '🛒 Shop on Amazon', 
-            '✈️ Book flight',
-            '💰 Check budget',
-            '👥 My groups',
-            '📦 Track orders',
-            '💸 Split last bill'
+            'Order pizza for my group',
+            'Book a cab',
+            'Shop on Amazon',
+            'Book flight',
+            'Check budget',
+            'My groups',
+            'Track orders',
+            'Split last bill'
           ].map((action, index) => (
             <button
               key={index}
-              onClick={() => setInputValue(action.split(' ').slice(1).join(' '))}
+              onClick={() => setInputValue(action)}
               style={{
-                backgroundColor: '#333',
-                color: '#fff',
+                backgroundColor: '#2A2A2A',
+                color: '#FFFFFF',
                 border: 'none',
-                padding: '6px 10px',
-                borderRadius: '14px',
-                fontSize: '11px',
+                padding: '8px 12px',
+                borderRadius: '16px',
+                fontSize: '13px',
                 cursor: 'pointer',
-                transition: 'background-color 0.2s'
+                transition: 'background-color 0.2s',
+                fontWeight: '500'
               }}
-              onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#00d4aa'}
-              onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#333'}
+              onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#8B5CF6'}
+              onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#2A2A2A'}
             >
               {action}
             </button>

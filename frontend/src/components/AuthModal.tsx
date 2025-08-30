@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { API_ENDPOINTS, apiCall } from '../config/api';
+import { useAuthStore } from '../store/authStore';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -8,6 +8,7 @@ interface AuthModalProps {
 }
 
 const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
+  const { login, register, isLoading, error: authError, clearError } = useAuthStore();
   const [isLoginMode, setIsLoginMode] = useState(true);
   const [formData, setFormData] = useState({
     username: '',
@@ -15,34 +16,26 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
     password: '',
     full_name: ''
   });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    setError('');
+    setLocalError('');
+    clearError();
 
     try {
-      const endpoint = isLoginMode ? API_ENDPOINTS.LOGIN : API_ENDPOINTS.REGISTER;
-      const body = isLoginMode 
-        ? { email: formData.email, password: formData.password }
-        : formData;
-
-      const data = await apiCall(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(body)
-      });
-
-      if (data.success || data.user) {
-        onLogin(data);
+      if (isLoginMode) {
+        await login(formData.email, formData.password);
+        // If successful, call the onLogin callback
+        onLogin({ success: true });
       } else {
-        setError(data.error || 'Authentication failed');
+        await register(formData);
+        // Registration successful, switch to login mode
+        setIsLoginMode(true);
+        setLocalError('Registration successful! Please login with your credentials.');
       }
-    } catch (err) {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
+    } catch (err: any) {
+      setLocalError(err.message || 'Authentication failed');
     }
   };
 
@@ -69,21 +62,21 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
       zIndex: 1000
     }}>
       <div style={{
-        backgroundColor: '#1a1a1a',
+        backgroundColor: '#1A1A1A',
         padding: '30px',
-        borderRadius: '8px',
+        borderRadius: '12px',
         width: '400px',
         maxWidth: '90vw',
-        border: '1px solid #333'
+        border: '1px solid #374151'
       }}>
         {/* Header */}
-        <div style={{ 
-          display: 'flex', 
-          justifyContent: 'space-between', 
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
           alignItems: 'center',
           marginBottom: '20px'
         }}>
-          <h2 style={{ color: '#e94560', margin: 0 }}>
+          <h2 style={{ color: '#8B5CF6', margin: 0, fontSize: '1.8rem' }}>
             {isLoginMode ? 'Login' : 'Register'}
           </h2>
           <button
@@ -91,9 +84,10 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
             style={{
               backgroundColor: 'transparent',
               border: 'none',
-              color: '#fff',
-              fontSize: '20px',
-              cursor: 'pointer'
+              color: '#FFFFFF',
+              fontSize: '24px',
+              cursor: 'pointer',
+              fontWeight: 'bold'
             }}
           >
             ×
@@ -101,23 +95,25 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
         </div>
 
         {/* Toggle Mode */}
-        <div style={{ 
-          display: 'flex', 
+        <div style={{
+          display: 'flex',
           marginBottom: '20px',
-          backgroundColor: '#0a0a0a',
-          borderRadius: '4px',
+          backgroundColor: '#0F0F0F',
+          borderRadius: '6px',
           padding: '4px'
         }}>
           <button
             onClick={() => setIsLoginMode(true)}
             style={{
               flex: 1,
-              padding: '8px',
-              backgroundColor: isLoginMode ? '#e94560' : 'transparent',
-              color: '#fff',
+              padding: '10px',
+              backgroundColor: isLoginMode ? '#8B5CF6' : 'transparent',
+              color: '#FFFFFF',
               border: 'none',
               borderRadius: '4px',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              fontSize: '16px',
+              fontWeight: '500'
             }}
           >
             Login
@@ -126,12 +122,14 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
             onClick={() => setIsLoginMode(false)}
             style={{
               flex: 1,
-              padding: '8px',
-              backgroundColor: !isLoginMode ? '#e94560' : 'transparent',
-              color: '#fff',
+              padding: '10px',
+              backgroundColor: !isLoginMode ? '#8B5CF6' : 'transparent',
+              color: '#FFFFFF',
               border: 'none',
               borderRadius: '4px',
-              cursor: 'pointer'
+              cursor: 'pointer',
+              fontSize: '16px',
+              fontWeight: '500'
             }}
           >
             Register
@@ -151,13 +149,13 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
                 required
                 style={{
                   width: '100%',
-                  padding: '12px',
+                  padding: '14px',
                   marginBottom: '15px',
-                  backgroundColor: '#0a0a0a',
-                  border: '1px solid #333',
-                  borderRadius: '4px',
-                  color: '#fff',
-                  fontSize: '14px'
+                  backgroundColor: '#0F0F0F',
+                  border: '1px solid #374151',
+                  borderRadius: '6px',
+                  color: '#FFFFFF',
+                  fontSize: '16px'
                 }}
               />
               <input
@@ -168,18 +166,18 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
                 onChange={handleInputChange}
                 style={{
                   width: '100%',
-                  padding: '12px',
+                  padding: '14px',
                   marginBottom: '15px',
-                  backgroundColor: '#0a0a0a',
-                  border: '1px solid #333',
-                  borderRadius: '4px',
-                  color: '#fff',
-                  fontSize: '14px'
+                  backgroundColor: '#0F0F0F',
+                  border: '1px solid #374151',
+                  borderRadius: '6px',
+                  color: '#FFFFFF',
+                  fontSize: '16px'
                 }}
               />
             </>
           )}
-          
+
           <input
             type="email"
             name="email"
@@ -189,16 +187,16 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
             required
             style={{
               width: '100%',
-              padding: '12px',
+              padding: '14px',
               marginBottom: '15px',
-              backgroundColor: '#0a0a0a',
-              border: '1px solid #333',
-              borderRadius: '4px',
-              color: '#fff',
-              fontSize: '14px'
+              backgroundColor: '#0F0F0F',
+              border: '1px solid #374151',
+              borderRadius: '6px',
+              color: '#FFFFFF',
+              fontSize: '16px'
             }}
           />
-          
+
           <input
             type="password"
             name="password"
@@ -208,49 +206,49 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
             required
             style={{
               width: '100%',
-              padding: '12px',
+              padding: '14px',
               marginBottom: '20px',
-              backgroundColor: '#0a0a0a',
-              border: '1px solid #333',
-              borderRadius: '4px',
-              color: '#fff',
-              fontSize: '14px'
+              backgroundColor: '#0F0F0F',
+              border: '1px solid #374151',
+              borderRadius: '6px',
+              color: '#FFFFFF',
+              fontSize: '16px'
             }}
           />
 
-          {error && (
+          {(localError || authError) && (
             <div style={{
-              backgroundColor: '#d32f2f',
-              color: '#fff',
-              padding: '10px',
-              borderRadius: '4px',
+              backgroundColor: '#EF4444',
+              color: '#FFFFFF',
+              padding: '12px',
+              borderRadius: '6px',
               marginBottom: '15px',
-              fontSize: '14px'
+              fontSize: '16px'
             }}>
-              {error}
+              {localError || authError}
             </div>
           )}
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={isLoading}
             style={{
               width: '100%',
-              padding: '12px',
-              backgroundColor: loading ? '#666' : '#e94560',
-              color: '#fff',
+              padding: '14px',
+              backgroundColor: isLoading ? '#6B7280' : '#8B5CF6',
+              color: '#FFFFFF',
               border: 'none',
-              borderRadius: '4px',
+              borderRadius: '6px',
               fontSize: '16px',
-              cursor: loading ? 'not-allowed' : 'pointer'
+              cursor: isLoading ? 'not-allowed' : 'pointer'
             }}
           >
-            {loading ? 'Please wait...' : (isLoginMode ? 'Login' : 'Register')}
+            {isLoading ? 'Please wait...' : (isLoginMode ? 'Login' : 'Register')}
           </button>
         </form>
 
-        <p style={{ 
-          textAlign: 'center', 
+        <p style={{
+          textAlign: 'center',
           marginTop: '20px',
           color: '#aaa',
           fontSize: '12px'

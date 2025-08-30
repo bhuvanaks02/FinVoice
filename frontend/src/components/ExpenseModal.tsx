@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 
 interface ExpenseModalProps {
   isOpen: boolean;
@@ -39,7 +40,7 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
     try {
       const response = await fetch(`/api/groups/${groupId}/members`, {
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -100,7 +101,7 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: JSON.stringify(expenseData)
       });

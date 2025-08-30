@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 
 interface BudgetCategory {
   name: string;
@@ -38,7 +39,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
       const response = await fetch(`/api/budget/overview?period=${selectedPeriod}`, {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -103,7 +104,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: JSON.stringify({
           category,
@@ -130,7 +131,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: JSON.stringify({
           period: selectedPeriod
@@ -170,7 +171,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
         padding: '40px',
         color: '#888'
       }}>
-        <div style={{ fontSize: '48px', marginBottom: '10px' }}>💰</div>
+        <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>💰</div>
         <div>Budget data unavailable</div>
       </div>
     );
@@ -179,7 +180,12 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
   const overallPercentage = (budgetData.totalSpent / budgetData.monthlyBudget) * 100;
 
   return (
-    <div style={{ padding: '20px' }}>
+    <div style={{
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden'
+    }}>
       {/* Header */}
       <div style={{
         display: 'flex',
@@ -187,16 +193,17 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
         alignItems: 'center',
         marginBottom: '20px'
       }}>
-        <h2 style={{ color: '#e94560', margin: 0 }}>Budget Overview</h2>
+        <h2 style={{ color: '#8B5CF6', margin: 0, fontSize: '1.8rem' }}>Budget Overview</h2>
         <select
           value={selectedPeriod}
           onChange={(e) => setSelectedPeriod(e.target.value)}
           style={{
-            backgroundColor: '#1a1a1a',
-            color: '#fff',
-            border: '1px solid #333',
-            padding: '8px 12px',
-            borderRadius: '4px'
+            backgroundColor: '#1A1A1A',
+            color: '#FFFFFF',
+            border: '1px solid #374151',
+            padding: '10px 14px',
+            borderRadius: '6px',
+            fontSize: '16px'
           }}
         >
           <option value="week">This Week</option>
@@ -205,259 +212,266 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
         </select>
       </div>
 
-      {/* Overall Budget Summary */}
+      {/* Content */}
       <div style={{
-        backgroundColor: '#1a1a1a',
-        border: '1px solid #333',
-        borderRadius: '8px',
-        padding: '20px',
-        marginBottom: '20px'
+        flex: 1,
+        overflowY: 'auto',
+        paddingRight: '10px'
       }}>
+        {/* Overall Budget Summary */}
         <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '15px'
-        }}>
-          <h3 style={{ color: '#fff', margin: 0 }}>Monthly Budget</h3>
-          <div style={{
-            color: overallPercentage >= 90 ? '#f44336' : '#00d4aa',
-            fontSize: '18px',
-            fontWeight: 'bold'
-          }}>
-            {overallPercentage.toFixed(1)}% used
-          </div>
-        </div>
-
-        {/* Progress Bar */}
-        <div style={{
-          backgroundColor: '#0a0a0a',
-          borderRadius: '10px',
-          height: '20px',
-          marginBottom: '15px',
-          overflow: 'hidden'
-        }}>
-          <div style={{
-            backgroundColor: getProgressBarColor(overallPercentage),
-            height: '100%',
-            width: `${Math.min(overallPercentage, 100)}%`,
-            transition: 'width 0.3s ease'
-          }} />
-        </div>
-
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          color: '#fff'
-        }}>
-          <div>
-            <div style={{ fontSize: '14px', color: '#888' }}>Spent</div>
-            <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
-              ₹{budgetData.totalSpent.toLocaleString()}
-            </div>
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '14px', color: '#888' }}>Budget</div>
-            <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
-              ₹{budgetData.monthlyBudget.toLocaleString()}
-            </div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '14px', color: '#888' }}>Remaining</div>
-            <div style={{
-              fontSize: '18px',
-              fontWeight: 'bold',
-              color: budgetData.remaining > 0 ? '#4caf50' : '#f44336'
-            }}>
-              ₹{budgetData.remaining.toLocaleString()}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Category Breakdown */}
-      <div style={{
-        backgroundColor: '#1a1a1a',
-        border: '1px solid #333',
-        borderRadius: '8px',
-        padding: '20px'
-      }}>
-        <h3 style={{ color: '#fff', marginTop: 0, marginBottom: '20px' }}>
-          Category Breakdown
-        </h3>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          {budgetData.categories.map((category, index) => (
-            <div key={index} style={{
-              backgroundColor: '#0a0a0a',
-              padding: '15px',
-              borderRadius: '6px'
-            }}>
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '10px'
-              }}>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px'
-                }}>
-                  <div style={{
-                    width: '12px',
-                    height: '12px',
-                    borderRadius: '50%',
-                    backgroundColor: getCategoryColor(category.percentage)
-                  }} />
-                  <span style={{ color: '#fff', fontWeight: 'bold' }}>
-                    {category.name}
-                  </span>
-                </div>
-                <div style={{
-                  color: category.percentage >= 90 ? '#f44336' : '#888',
-                  fontSize: '14px'
-                }}>
-                  {category.percentage.toFixed(0)}%
-                </div>
-              </div>
-
-              {/* Category Progress Bar */}
-              <div style={{
-                backgroundColor: '#333',
-                borderRadius: '6px',
-                height: '8px',
-                marginBottom: '8px',
-                overflow: 'hidden'
-              }}>
-                <div style={{
-                  backgroundColor: getCategoryColor(category.percentage),
-                  height: '100%',
-                  width: `${Math.min(category.percentage, 100)}%`,
-                  transition: 'width 0.3s ease'
-                }} />
-              </div>
-
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                fontSize: '12px',
-                color: '#888'
-              }}>
-                <span>₹{category.spent.toLocaleString()} spent</span>
-                <span>₹{category.budget.toLocaleString()} budget</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Warnings Section */}
-      {warnings.length > 0 && (
-        <div style={{
-          backgroundColor: '#2d1b1b',
-          border: '1px solid #f44336',
+          backgroundColor: '#1A1A1A',
+          border: '1px solid #374151',
           borderRadius: '8px',
-          padding: '15px',
-          marginTop: '20px'
+          padding: '20px',
+          marginBottom: '20px'
         }}>
-          <h3 style={{ color: '#f44336', marginTop: 0, marginBottom: '15px' }}>
-            ⚠️ Budget Alerts
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {warnings.map((warning, index) => (
-              <div key={index} style={{
-                color: '#f44336',
-                fontSize: '14px',
-                padding: '8px',
-                backgroundColor: '#1a0f0f',
-                borderRadius: '4px',
-                border: '1px solid #f44336'
-              }}>
-                {warning}
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: '15px'
+          }}>
+            <h3 style={{ color: '#FFFFFF', margin: 0, fontSize: '1.4rem' }}>Monthly Budget</h3>
+            <div style={{
+              color: overallPercentage >= 90 ? '#EF4444' : '#8B5CF6',
+              fontSize: '18px',
+              fontWeight: 'bold'
+            }}>
+              {overallPercentage.toFixed(1)}% used
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div style={{
+            backgroundColor: '#0F0F0F',
+            borderRadius: '10px',
+            height: '20px',
+            marginBottom: '15px',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              backgroundColor: getProgressBarColor(overallPercentage),
+              height: '100%',
+              width: `${Math.min(overallPercentage, 100)}%`,
+              transition: 'width 0.3s ease'
+            }} />
+          </div>
+
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            color: '#FFFFFF'
+          }}>
+            <div>
+              <div style={{ fontSize: '14px', color: '#9CA3AF' }}>Spent</div>
+              <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                ₹{budgetData.totalSpent.toLocaleString()}
               </div>
-            ))}
+            </div>
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: '14px', color: '#888' }}>Budget</div>
+              <div style={{ fontSize: '18px', fontWeight: 'bold' }}>
+                ₹{budgetData.monthlyBudget.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '14px', color: '#888' }}>Remaining</div>
+              <div style={{
+                fontSize: '18px',
+                fontWeight: 'bold',
+                color: budgetData.remaining > 0 ? '#4caf50' : '#f44336'
+              }}>
+                ₹{budgetData.remaining.toLocaleString()}
+              </div>
+            </div>
           </div>
         </div>
-      )}
 
-      {/* Insights Section */}
-      {insights.length > 0 && (
+        {/* Category Breakdown */}
         <div style={{
           backgroundColor: '#1a1a1a',
           border: '1px solid #333',
           borderRadius: '8px',
-          padding: '20px',
-          marginTop: '20px'
+          padding: '20px'
         }}>
-          <h3 style={{ color: '#fff', marginTop: 0, marginBottom: '15px' }}>
-            💡 Insights
+          <h3 style={{ color: '#fff', marginTop: 0, marginBottom: '20px' }}>
+            Category Breakdown
           </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {insights.map((insight, index) => (
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+            {budgetData.categories.map((category, index) => (
               <div key={index} style={{
-                color: '#00d4aa',
-                fontSize: '14px',
-                padding: '8px',
                 backgroundColor: '#0a0a0a',
-                borderRadius: '4px'
+                padding: '15px',
+                borderRadius: '6px'
               }}>
-                {insight}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: '10px'
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px'
+                  }}>
+                    <div style={{
+                      width: '12px',
+                      height: '12px',
+                      borderRadius: '50%',
+                      backgroundColor: getCategoryColor(category.percentage)
+                    }} />
+                    <span style={{ color: '#fff', fontWeight: 'bold' }}>
+                      {category.name}
+                    </span>
+                  </div>
+                  <div style={{
+                    color: category.percentage >= 90 ? '#f44336' : '#888',
+                    fontSize: '14px'
+                  }}>
+                    {category.percentage.toFixed(0)}%
+                  </div>
+                </div>
+
+                {/* Category Progress Bar */}
+                <div style={{
+                  backgroundColor: '#333',
+                  borderRadius: '6px',
+                  height: '8px',
+                  marginBottom: '8px',
+                  overflow: 'hidden'
+                }}>
+                  <div style={{
+                    backgroundColor: getCategoryColor(category.percentage),
+                    height: '100%',
+                    width: `${Math.min(category.percentage, 100)}%`,
+                    transition: 'width 0.3s ease'
+                  }} />
+                </div>
+
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  fontSize: '12px',
+                  color: '#888'
+                }}>
+                  <span>₹{category.spent.toLocaleString()} spent</span>
+                  <span>₹{category.budget.toLocaleString()} budget</span>
+                </div>
               </div>
             ))}
           </div>
         </div>
-      )}
 
-      {/* Quick Actions */}
-      <div style={{
-        display: 'flex',
-        gap: '10px',
-        marginTop: '20px'
-      }}>
-        <button
-          onClick={() => setShowAnalytics(true)}
-          style={{
-            backgroundColor: '#e94560',
-            color: '#fff',
-            border: 'none',
-            padding: '10px 20px',
-            borderRadius: '6px',
-            cursor: 'pointer'
-          }}
-        >
-          📊 Detailed Analytics
-        </button>
-        <button
-          onClick={() => setShowBudgetModal(true)}
-          style={{
-            backgroundColor: '#00d4aa',
-            color: '#0a0a0a',
-            border: 'none',
-            padding: '10px 20px',
-            borderRadius: '6px',
-            cursor: 'pointer'
-          }}
-        >
-          ⚙️ Adjust Budgets
-        </button>
-        <button
-          onClick={() => setShowGoalsModal(true)}
-          style={{
-            backgroundColor: '#333',
-            color: '#fff',
-            border: 'none',
-            padding: '10px 20px',
-            borderRadius: '6px',
-            cursor: 'pointer'
-          }}
-        >
-          📈 Goals
-        </button>
+        {/* Warnings Section */}
+        {warnings.length > 0 && (
+          <div style={{
+            backgroundColor: '#2d1b1b',
+            border: '1px solid #f44336',
+            borderRadius: '8px',
+            padding: '15px',
+            marginTop: '20px'
+          }}>
+            <h3 style={{ color: '#f44336', marginTop: 0, marginBottom: '15px' }}>
+              ⚠️ Budget Alerts
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {warnings.map((warning, index) => (
+                <div key={index} style={{
+                  color: '#f44336',
+                  fontSize: '14px',
+                  padding: '8px',
+                  backgroundColor: '#1a0f0f',
+                  borderRadius: '4px',
+                  border: '1px solid #f44336'
+                }}>
+                  {warning}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Insights Section */}
+        {insights.length > 0 && (
+          <div style={{
+            backgroundColor: '#1a1a1a',
+            border: '1px solid #333',
+            borderRadius: '8px',
+            padding: '20px',
+            marginTop: '20px'
+          }}>
+            <h3 style={{ color: '#fff', marginTop: 0, marginBottom: '15px' }}>
+              💡 Insights
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {insights.map((insight, index) => (
+                <div key={index} style={{
+                  color: '#00d4aa',
+                  fontSize: '14px',
+                  padding: '8px',
+                  backgroundColor: '#0a0a0a',
+                  borderRadius: '4px'
+                }}>
+                  {insight}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Quick Actions */}
+        <div style={{
+          display: 'flex',
+          gap: '10px',
+          marginTop: '20px'
+        }}>
+          <button
+            onClick={() => setShowAnalytics(true)}
+            style={{
+              backgroundColor: '#e94560',
+              color: '#fff',
+              border: 'none',
+              padding: '10px 20px',
+              borderRadius: '6px',
+              cursor: 'pointer'
+            }}
+          >
+            📊 Detailed Analytics
+          </button>
+          <button
+            onClick={() => setShowBudgetModal(true)}
+            style={{
+              backgroundColor: '#00d4aa',
+              color: '#0a0a0a',
+              border: 'none',
+              padding: '10px 20px',
+              borderRadius: '6px',
+              cursor: 'pointer'
+            }}
+          >
+            ⚙️ Adjust Budgets
+          </button>
+          <button
+            onClick={() => setShowGoalsModal(true)}
+            style={{
+              backgroundColor: '#333',
+              color: '#fff',
+              border: 'none',
+              padding: '10px 20px',
+              borderRadius: '6px',
+              cursor: 'pointer'
+            }}
+          >
+            📈 Goals
+          </button>
+        </div>
       </div>
 
       {/* Detailed Analytics Modal */}
-      {showAnalytics && <DetailedAnalyticsModal 
+      {showAnalytics && <DetailedAnalyticsModal
         isOpen={showAnalytics}
         onClose={() => setShowAnalytics(false)}
         budgetData={budgetData}
@@ -466,7 +480,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
       />}
 
       {/* Budget Adjustment Modal */}
-      {showBudgetModal && <BudgetAdjustmentModal 
+      {showBudgetModal && <BudgetAdjustmentModal
         isOpen={showBudgetModal}
         onClose={() => setShowBudgetModal(false)}
         budgetData={budgetData}
@@ -476,7 +490,7 @@ const BudgetTab: React.FC<BudgetTabProps> = ({ user }) => {
       />}
 
       {/* Goals Modal */}
-      {showGoalsModal && <GoalsModal 
+      {showGoalsModal && <GoalsModal
         isOpen={showGoalsModal}
         onClose={() => setShowGoalsModal(false)}
         budgetData={budgetData}
@@ -594,7 +608,7 @@ const BudgetAdjustmentModal: React.FC<BudgetAdjustmentModalProps> = ({
                         Spent: ₹{category.spent.toFixed(0)} ({category.percentage.toFixed(1)}%)
                       </div>
                     </div>
-                    
+
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       {editingCategory === category.name ? (
                         <>
@@ -800,7 +814,7 @@ const GoalsModal: React.FC<GoalsModalProps> = ({
                   Target: ₹{getSavingsGoal().toLocaleString()}
                 </div>
                 <div style={{ color: '#888', fontSize: '14px' }}>
-                  {budgetData.remaining > 0 
+                  {budgetData.remaining > 0
                     ? `You're on track! You have ₹${budgetData.remaining.toLocaleString()} remaining to save.`
                     : `You've exceeded your budget by ₹${Math.abs(budgetData.remaining).toLocaleString()}. Consider reducing spending.`
                   }
@@ -819,8 +833,8 @@ const GoalsModal: React.FC<GoalsModalProps> = ({
                   Target: Stay under ₹{getSpendingGoal().toLocaleString()} (80% of budget)
                 </div>
                 <div style={{ color: '#888', fontSize: '14px' }}>
-                  Current spending: ₹{budgetData.totalSpent.toLocaleString()} 
-                  {budgetData.totalSpent <= getSpendingGoal() 
+                  Current spending: ₹{budgetData.totalSpent.toLocaleString()}
+                  {budgetData.totalSpent <= getSpendingGoal()
                     ? ' ✅ You\'re meeting your spending goal!'
                     : ' ⚠️ Consider reducing spending to meet your goal.'
                   }
@@ -853,12 +867,12 @@ const GoalsModal: React.FC<GoalsModalProps> = ({
                   <div key={index} style={{ marginBottom: '15px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: '#fff' }}>{category.name}</span>
-                      <span style={{ 
+                      <span style={{
                         color: category.percentage <= 75 ? '#4caf50' : category.percentage <= 90 ? '#ff9800' : '#f44336',
                         fontSize: '12px'
                       }}>
-                        {category.percentage <= 75 ? '🟢 On Track' : 
-                         category.percentage <= 90 ? '🟡 Monitor' : '🔴 Over Budget'}
+                        {category.percentage <= 75 ? '🟢 On Track' :
+                          category.percentage <= 90 ? '🟡 Monitor' : '🔴 Over Budget'}
                       </span>
                     </div>
                     <div style={{ color: '#888', fontSize: '12px' }}>
@@ -920,32 +934,32 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
     const centerX = chartSize / 2;
     const centerY = chartSize / 2;
     const radius = 80;
-    
+
     let currentAngle = 0;
     const paths = budgetData.categories.map((category, index) => {
       const percentage = totalSpent > 0 ? (category.spent / totalSpent) * 100 : 0;
       const angle = (percentage / 100) * 360;
       const startAngle = currentAngle;
       const endAngle = currentAngle + angle;
-      
+
       currentAngle += angle;
-      
+
       if (percentage === 0) return null;
-      
+
       const startX = centerX + radius * Math.cos((startAngle - 90) * Math.PI / 180);
       const startY = centerY + radius * Math.sin((startAngle - 90) * Math.PI / 180);
       const endX = centerX + radius * Math.cos((endAngle - 90) * Math.PI / 180);
       const endY = centerY + radius * Math.sin((endAngle - 90) * Math.PI / 180);
-      
+
       const largeArcFlag = angle > 180 ? 1 : 0;
-      
+
       const pathData = [
         `M ${centerX} ${centerY}`,
         `L ${startX} ${startY}`,
         `A ${radius} ${radius} 0 ${largeArcFlag} 1 ${endX} ${endY}`,
         'Z'
       ].join(' ');
-      
+
       return {
         path: pathData,
         color: getCategoryColor(category.percentage),
@@ -954,7 +968,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
         percentage: percentage
       };
     }).filter(Boolean);
-    
+
     return paths;
   };
 
@@ -973,11 +987,11 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
     const days = [];
     const currentDate = new Date();
     const daysInPeriod = period === 'week' ? 7 : period === 'month' ? 30 : 90;
-    
+
     for (let i = daysInPeriod - 1; i >= 0; i--) {
       const date = new Date(currentDate);
       date.setDate(date.getDate() - i);
-      
+
       // Simulate spending data (in real app, this would come from API)
       const dailySpending = Math.random() * (budgetData.totalSpent / daysInPeriod) * 2;
       days.push({
@@ -1106,7 +1120,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <span style={{ color: '#fff', fontWeight: 'bold' }}>{category.name}</span>
-                  <span style={{ 
+                  <span style={{
                     color: category.percentage >= 90 ? '#f44336' : '#888',
                     fontSize: '14px'
                   }}>
@@ -1177,7 +1191,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                 </text>
               </svg>
             </div>
-            
+
             <div style={{ maxHeight: '200px', overflow: 'auto' }}>
               <h4 style={{ color: '#fff', marginBottom: '15px' }}>Legend</h4>
               {pieData.map((slice, index) => (
@@ -1215,7 +1229,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                     strokeWidth="1"
                   />
                 ))}
-                
+
                 {/* Bars */}
                 {barData.map((category, index) => (
                   <g key={index}>
@@ -1248,7 +1262,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                     </text>
                   </g>
                 ))}
-                
+
                 {/* Y-axis labels */}
                 {[0, 25, 50, 75, 100].map(y => (
                   <text
@@ -1287,13 +1301,13 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                     strokeWidth="1"
                   />
                 ))}
-                
+
                 {/* Daily bars */}
                 {dailyData.map((day, index) => {
                   const barHeight = maxDailySpending > 0 ? (day.amount / maxDailySpending) * 200 : 0;
                   const x = 60 + (index * (720 / dailyData.length));
                   const barWidth = (720 / dailyData.length) - 2;
-                  
+
                   return (
                     <g key={index}>
                       <rect
@@ -1327,7 +1341,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                     </g>
                   );
                 })}
-                
+
                 {/* Y-axis labels */}
                 {[0, 50, 100, 150, 200].map(y => {
                   const value = maxDailySpending * (y / 200);
@@ -1346,7 +1360,7 @@ const DetailedAnalyticsModal: React.FC<DetailedAnalyticsModalProps> = ({
                 })}
               </svg>
             </div>
-            
+
             <div style={{ display: 'flex', justifyContent: 'center', gap: '20px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <div style={{ width: '12px', height: '12px', backgroundColor: '#00d4aa', borderRadius: '2px' }} />

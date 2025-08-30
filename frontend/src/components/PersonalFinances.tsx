@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 import {
   AccountBalanceWallet as Wallet,
   TrendingUp,
@@ -158,7 +159,7 @@ const PersonalFinances: React.FC = () => {
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const token = localStorage.getItem('access_token');
+      const token = getAuthToken();
       const response = await fetch('/api/personal-finance/expenses', {
         method: 'POST',
         headers: {
@@ -194,7 +195,7 @@ const PersonalFinances: React.FC = () => {
   const initiateAAConsent = async () => {
     setConnectingAccount(true);
     try {
-      const token = localStorage.getItem('access_token');
+      const token = getAuthToken();
       const response = await fetch('/api/personal-finance/aa/consent', {
         method: 'POST',
         headers: {

@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import ExpenseModal from './ExpenseModal';
 import SettlementModal from './SettlementModal';
 import GroupManagementModal from './GroupManagementModal';
+import { getAuthToken } from '../utils/auth';
 
 interface Group {
   id: string;
   name: string;
-  members: Array<{username: string; full_name: string; role: string}>;
+  members: Array<{ username: string; full_name: string; role: string }>;
   balance: number;
   totalExpenses: number;
   pendingExpenses?: number;
@@ -23,12 +24,13 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
   const [loading, setLoading] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
-  
+
   // Modal states
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showSettlementModal, setShowSettlementModal] = useState(false);
   const [showManagementModal, setShowManagementModal] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
+
 
   useEffect(() => {
     fetchGroups();
@@ -37,10 +39,18 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
   const fetchGroups = async () => {
     setLoading(true);
     try {
+      const accessToken = getAuthToken();
+      if (!accessToken) {
+        console.error('No access token found');
+        setGroups([]);
+        setLoading(false);
+        return;
+      }
+
       const response = await fetch('/api/groups', {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${accessToken}`
         }
       });
 
@@ -68,11 +78,18 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
     setLoading(true);
 
     try {
+      const accessToken = getAuthToken();
+      if (!accessToken) {
+        alert('Authentication required');
+        setLoading(false);
+        return;
+      }
+
       const response = await fetch('/api/groups/create', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${accessToken}`
         },
         body: JSON.stringify({
           name: newGroupName.trim()
@@ -140,7 +157,12 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
   };
 
   return (
-    <div style={{ padding: '20px' }}>
+    <div style={{
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden'
+    }}>
       {/* Header */}
       <div style={{
         display: 'flex',
@@ -165,181 +187,188 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
       </div>
 
       {/* Groups List */}
-      {loading ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          Loading groups...
-        </div>
-      ) : groups.length === 0 ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          <div style={{ fontSize: '48px', marginBottom: '10px' }}>👥</div>
-          <div>No groups yet</div>
-          <div style={{ fontSize: '14px', marginTop: '10px' }}>
-            Create your first group to start sharing expenses
+      <div style={{
+        flex: 1,
+        overflowY: 'auto',
+        paddingRight: '10px',
+        marginTop: '20px'
+      }}>
+        {loading ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            Loading groups...
           </div>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          {groups.map((group) => (
-            <div
-              key={group.id}
-              style={{
-                backgroundColor: '#1a1a1a',
-                border: '1px solid #333',
-                borderRadius: '8px',
-                padding: '20px',
-                cursor: 'pointer',
-                transition: 'background-color 0.2s',
-              }}
-              onMouseEnter={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = '#222';
-              }}
-              onMouseLeave={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = '#1a1a1a';
-              }}
-            >
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                marginBottom: '15px'
-              }}>
-                <div>
-                  <h3 style={{
-                    color: '#fff',
-                    margin: '0 0 5px 0',
-                    fontSize: '18px'
-                  }}>
-                    {group.name}
-                  </h3>
-                  <div style={{
-                    color: '#888',
-                    fontSize: '14px'
-                  }}>
-                    {group.members.length} members: {group.members.map(m => m.full_name || m.username).join(', ')}
-                  </div>
-                </div>
-                <div style={{
-                  textAlign: 'right'
-                }}>
-                  <div style={{
-                    color: getBalanceColor(group.balance),
-                    fontSize: '18px',
-                    fontWeight: 'bold'
-                  }}>
-                    {group.balance > 0 ? '+' : ''}₹{Math.abs(group.balance).toFixed(2)}
-                  </div>
-                  <div style={{
-                    color: '#888',
-                    fontSize: '12px'
-                  }}>
-                    {group.balance > 0 ? 'You are owed' : group.balance < 0 ? 'You owe' : 'Settled up'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Group Stats */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                marginBottom: '15px',
-                padding: '10px',
-                backgroundColor: '#0a0a0a',
-                borderRadius: '6px'
-              }}>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ color: '#fff', fontWeight: 'bold' }}>
-                    ₹{group.totalExpenses.toFixed(2)}
-                  </div>
-                  <div style={{ color: '#888', fontSize: '12px' }}>
-                    Total Expenses
-                  </div>
-                </div>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ color: '#e94560', fontWeight: 'bold' }}>
-                    {(group.pendingExpenseRequests || 0)}
-                  </div>
-                  <div style={{ color: '#888', fontSize: '12px' }}>
-                    Exp Requests
-                  </div>
-                </div>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ color: '#ff9800', fontWeight: 'bold' }}>
-                    {(group.pendingSettlementRequests || 0)}
-                  </div>
-                  <div style={{ color: '#888', fontSize: '12px' }}>
-                    Settle Requests  
-                  </div>
-                </div>
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ color: '#00d4aa', fontWeight: 'bold' }}>
-                    {group.members.length}
-                  </div>
-                  <div style={{ color: '#888', fontSize: '12px' }}>
-                    Members
-                  </div>
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div style={{
-                display: 'flex',
-                gap: '10px'
-              }}>
-                <button
-                  onClick={() => handleAddExpense(group.id)}
-                  style={{
-                    backgroundColor: '#e94560',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '6px 12px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    fontSize: '12px'
-                  }}
-                >
-                  💰 Add Expense
-                </button>
-                <button
-                  onClick={() => handleSettleUp(group.id)}
-                  style={{
-                    backgroundColor: '#00d4aa',
-                    color: '#0a0a0a',
-                    border: 'none',
-                    padding: '6px 12px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    fontSize: '12px'
-                  }}
-                >
-                  ✅ Settle Up
-                </button>
-                <button
-                  onClick={() => handleManageGroup(group.id)}
-                  style={{
-                    backgroundColor: '#333',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '6px 12px',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                    fontSize: '12px'
-                  }}
-                >
-                  👥 Manage
-                </button>
-              </div>
+        ) : groups.length === 0 ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>👥</div>
+            <div>No groups yet</div>
+            <div style={{ fontSize: '14px', marginTop: '10px' }}>
+              Create your first group to start sharing expenses
             </div>
-          ))}
-        </div>
-      )}
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+            {groups.map((group) => (
+              <div
+                key={group.id}
+                style={{
+                  backgroundColor: '#1A1A1A',
+                  border: '1px solid #374151',
+                  borderRadius: '8px',
+                  padding: '20px',
+                  cursor: 'pointer',
+                  transition: 'background-color 0.2s',
+                }}
+                onMouseEnter={(e) => {
+                  (e.target as HTMLElement).style.backgroundColor = '#2A2A2A';
+                }}
+                onMouseLeave={(e) => {
+                  (e.target as HTMLElement).style.backgroundColor = '#1A1A1A';
+                }}
+              >
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  marginBottom: '15px'
+                }}>
+                  <div>
+                    <h3 style={{
+                      color: '#FFFFFF',
+                      margin: '0 0 5px 0',
+                      fontSize: '18px'
+                    }}>
+                      {group.name}
+                    </h3>
+                    <div style={{
+                      color: '#9CA3AF',
+                      fontSize: '14px'
+                    }}>
+                      {group.members.length} members: {group.members.map(m => m.full_name || m.username).join(', ')}
+                    </div>
+                  </div>
+                  <div style={{
+                    textAlign: 'right'
+                  }}>
+                    <div style={{
+                      color: getBalanceColor(group.balance),
+                      fontSize: '18px',
+                      fontWeight: 'bold'
+                    }}>
+                      {group.balance > 0 ? '+' : ''}₹{Math.abs(group.balance).toFixed(2)}
+                    </div>
+                    <div style={{
+                      color: '#9CA3AF',
+                      fontSize: '12px'
+                    }}>
+                      {group.balance > 0 ? 'You are owed' : group.balance < 0 ? 'You owe' : 'Settled up'}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Group Stats */}
+                <div style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  marginBottom: '15px',
+                  padding: '12px',
+                  backgroundColor: '#0F0F0F',
+                  borderRadius: '8px'
+                }}>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: '16px' }}>
+                      ₹{group.totalExpenses.toFixed(2)}
+                    </div>
+                    <div style={{ color: '#9CA3AF', fontSize: '12px' }}>
+                      Total Expenses
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ color: '#8B5CF6', fontWeight: 'bold', fontSize: '16px' }}>
+                      {(group.pendingExpenseRequests || 0)}
+                    </div>
+                    <div style={{ color: '#9CA3AF', fontSize: '12px' }}>
+                      Exp Requests
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ color: '#F59E0B', fontWeight: 'bold', fontSize: '16px' }}>
+                      {(group.pendingSettlementRequests || 0)}
+                    </div>
+                    <div style={{ color: '#9CA3AF', fontSize: '12px' }}>
+                      Settle Requests
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ color: '#00d4aa', fontWeight: 'bold' }}>
+                      {group.members.length}
+                    </div>
+                    <div style={{ color: '#888', fontSize: '12px' }}>
+                      Members
+                    </div>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div style={{
+                  display: 'flex',
+                  gap: '10px'
+                }}>
+                  <button
+                    onClick={() => handleAddExpense(group.id)}
+                    style={{
+                      backgroundColor: '#e94560',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '6px 12px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '12px'
+                    }}
+                  >
+                    💰 Add Expense
+                  </button>
+                  <button
+                    onClick={() => handleSettleUp(group.id)}
+                    style={{
+                      backgroundColor: '#00d4aa',
+                      color: '#0a0a0a',
+                      border: 'none',
+                      padding: '6px 12px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '12px'
+                    }}
+                  >
+                    ✅ Settle Up
+                  </button>
+                  <button
+                    onClick={() => handleManageGroup(group.id)}
+                    style={{
+                      backgroundColor: '#333',
+                      color: '#fff',
+                      border: 'none',
+                      padding: '6px 12px',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '12px'
+                    }}
+                  >
+                    👥 Manage
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Create Group Modal */}
       {showCreateModal && (
@@ -364,7 +393,7 @@ const GroupsTab: React.FC<GroupsTabProps> = ({ user }) => {
             border: '1px solid #333'
           }}>
             <h3 style={{ color: '#e94560', marginTop: 0 }}>Create New Group</h3>
-            
+
             <input
               type="text"
               placeholder="Group name (e.g., College Friends)"

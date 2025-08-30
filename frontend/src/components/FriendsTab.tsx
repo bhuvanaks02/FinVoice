@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 
 interface Friend {
   id: string;
@@ -45,7 +46,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
       const response = await fetch('/api/friends', {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -75,7 +76,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
       const response = await fetch(`/api/friends/search?q=${encodeURIComponent(query)}`, {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -100,7 +101,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
       const response = await fetch('/api/friends/requests', {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -126,7 +127,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -148,7 +149,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
 
@@ -169,7 +170,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: JSON.stringify({ user_id: userId })
       });
@@ -178,7 +179,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
 
       if (data.success) {
         // Update search results to show request sent
-        setSearchResults(prev => prev.map(user => 
+        setSearchResults(prev => prev.map(user =>
           user.id === userId ? { ...user, status: 'pending' } : user
         ));
       }
@@ -243,7 +244,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
               )}
             </div>
           </div>
-          
+
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <div style={{
               backgroundColor: getStatusColor(friend.status),
@@ -311,7 +312,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
               </div>
             </div>
           </div>
-          
+
           <div>
             {user.status === 'pending' ? (
               <div style={{
@@ -395,7 +396,7 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
               </div>
             </div>
           </div>
-          
+
           <div style={{ display: 'flex', gap: '10px' }}>
             <button
               onClick={() => acceptFriendRequest(request.id)}
@@ -432,7 +433,12 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
   );
 
   return (
-    <div style={{ padding: '20px' }}>
+    <div style={{
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden'
+    }}>
       {/* Header */}
       <div style={{
         display: 'flex',
@@ -507,95 +513,107 @@ const FriendsTab: React.FC<FriendsTabProps> = ({ user }) => {
           style={{
             flex: 1,
             padding: '10px',
-            backgroundColor: currentView === 'friends' ? '#e94560' : 'transparent',
-            color: '#fff',
+            backgroundColor: currentView === 'friends' ? '#8B5CF6' : 'transparent',
+            color: '#FFFFFF',
             border: 'none',
             borderRadius: '6px',
-            cursor: 'pointer'
+            cursor: 'pointer',
+            fontSize: '16px',
+            fontWeight: '500'
           }}
         >
-          👥 My Friends ({friends.length})
+          My Friends ({friends.length})
         </button>
         <button
           onClick={() => setCurrentView('search')}
           style={{
             flex: 1,
             padding: '10px',
-            backgroundColor: currentView === 'search' ? '#e94560' : 'transparent',
-            color: '#fff',
+            backgroundColor: currentView === 'search' ? '#8B5CF6' : 'transparent',
+            color: '#FFFFFF',
             border: 'none',
             borderRadius: '6px',
-            cursor: 'pointer'
+            cursor: 'pointer',
+            fontSize: '16px',
+            fontWeight: '500'
           }}
         >
-          🔍 Find People
+          Find People
         </button>
         <button
           onClick={() => setCurrentView('requests')}
           style={{
             flex: 1,
             padding: '10px',
-            backgroundColor: currentView === 'requests' ? '#e94560' : 'transparent',
-            color: '#fff',
+            backgroundColor: currentView === 'requests' ? '#8B5CF6' : 'transparent',
+            color: '#FFFFFF',
             border: 'none',
             borderRadius: '6px',
-            cursor: 'pointer'
+            cursor: 'pointer',
+            fontSize: '16px',
+            fontWeight: '500'
           }}
         >
-          📬 Requests ({friendRequests.length})
+          Requests ({friendRequests.length})
         </button>
       </div>
 
       {/* Content */}
-      {loading && currentView !== 'search' ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          Loading...
-        </div>
-      ) : currentView === 'friends' && friends.length === 0 ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          <div style={{ fontSize: '48px', marginBottom: '10px' }}>👥</div>
-          <div>No friends yet</div>
-          <div style={{ fontSize: '14px', marginTop: '10px' }}>
-            Search for people to add as friends and create groups together
+      <div style={{
+        flex: 1,
+        overflowY: 'auto',
+        paddingRight: '10px'
+      }}>
+        {loading && currentView !== 'search' ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            Loading...
           </div>
-        </div>
-      ) : currentView === 'search' && searchResults.length === 0 && searchQuery ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          <div style={{ fontSize: '48px', marginBottom: '10px' }}>🔍</div>
-          <div>No users found for "{searchQuery}"</div>
-          <div style={{ fontSize: '14px', marginTop: '10px' }}>
-            Try searching by username, email, or full name
-          </div>
-        </div>
-      ) : (
-        <>
-          {currentView === 'friends' && renderFriendsList()}
-          {currentView === 'search' && renderSearchResults()}
-          {currentView === 'requests' && friendRequests.length === 0 && (
-            <div style={{
-              textAlign: 'center',
-              padding: '40px',
-              color: '#888'
-            }}>
-              <div style={{ fontSize: '48px', marginBottom: '10px' }}>📬</div>
-              <div>No friend requests</div>
+        ) : currentView === 'friends' && friends.length === 0 ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>👥</div>
+            <div>No friends yet</div>
+            <div style={{ fontSize: '14px', marginTop: '10px' }}>
+              Search for people to add as friends and create groups together
             </div>
-          )}
-          {currentView === 'requests' && friendRequests.length > 0 && renderFriendRequests()}
-        </>
-      )}
+          </div>
+        ) : currentView === 'search' && searchResults.length === 0 && searchQuery ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>🔍</div>
+            <div>No users found for "{searchQuery}"</div>
+            <div style={{ fontSize: '14px', marginTop: '10px' }}>
+              Try searching by username, email, or full name
+            </div>
+          </div>
+        ) : (
+          <>
+            {currentView === 'friends' && renderFriendsList()}
+            {currentView === 'search' && renderSearchResults()}
+            {currentView === 'requests' && friendRequests.length === 0 && (
+              <div style={{
+                textAlign: 'center',
+                padding: '40px',
+                color: '#888'
+              }}>
+                <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>📬</div>
+                <div>No friend requests</div>
+              </div>
+            )}
+            {currentView === 'requests' && friendRequests.length > 0 && renderFriendRequests()}
+          </>
+        )}
+      </div>
     </div>
   );
 };

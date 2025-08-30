@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 
 interface Order {
   id: string;
@@ -26,11 +27,18 @@ const OrdersTab: React.FC<OrdersTabProps> = ({ user }) => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
+      const accessToken = getAuthToken();
+      if (!accessToken) {
+        console.error('No access token found');
+        setLoading(false);
+        return;
+      }
+
       const endpoint = currentView === 'live' ? '/api/orders/live' : '/api/orders/completed';
       const response = await fetch(endpoint, {
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${accessToken}`
         }
       });
 
@@ -81,7 +89,12 @@ const OrdersTab: React.FC<OrdersTabProps> = ({ user }) => {
   const ordersToShow = currentView === 'live' ? activeOrders : completedOrders;
 
   return (
-    <div style={{ padding: '20px' }}>
+    <div style={{
+      height: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden'
+    }}>
       {/* Header */}
       <div style={{
         display: 'flex',
@@ -145,141 +158,150 @@ const OrdersTab: React.FC<OrdersTabProps> = ({ user }) => {
       </div>
 
       {/* Orders List */}
-      {loading ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          Loading orders...
-        </div>
-      ) : ordersToShow.length === 0 ? (
-        <div style={{
-          textAlign: 'center',
-          padding: '40px',
-          color: '#888'
-        }}>
-          <div style={{ fontSize: '48px', marginBottom: '10px' }}>📦</div>
-          <div>No {currentView} orders found</div>
-          <div style={{ fontSize: '14px', marginTop: '10px' }}>
-            {currentView === 'live' 
-              ? 'Place an order through the chat to see it here' 
-              : 'Your completed orders will appear here'
-            }
+      <div style={{
+        flex: 1,
+        overflowY: 'auto',
+        paddingRight: '10px',
+        marginTop: '20px'
+      }}>
+        {loading ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            Loading orders...
           </div>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          {ordersToShow.map((order) => (
-            <div
-              key={order.id}
-              style={{
-                backgroundColor: '#1a1a1a',
-                border: '1px solid #333',
-                borderRadius: '8px',
-                padding: '20px'
-              }}
-            >
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                marginBottom: '15px'
-              }}>
-                <div>
-                  <h3 style={{
-                    color: '#fff',
-                    margin: '0 0 5px 0',
-                    fontSize: '18px'
-                  }}>
-                    {order.platform} Order
-                  </h3>
-                  <div style={{
-                    color: '#888',
-                    fontSize: '14px'
-                  }}>
-                    Order ID: {order.id}
-                  </div>
-                </div>
+        ) : ordersToShow.length === 0 ? (
+          <div style={{
+            textAlign: 'center',
+            padding: '40px',
+            color: '#888'
+          }}>
+            <div style={{ fontSize: '48px', marginBottom: '10px', color: '#8B5CF6' }}>📦</div>
+            <div>No {currentView} orders found</div>
+            <div style={{ fontSize: '14px', marginTop: '10px' }}>
+              {currentView === 'live'
+                ? 'Place an order through the chat to see it here'
+                : 'Your completed orders will appear here'
+              }
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+            {ordersToShow.map((order) => (
+              <div
+                key={order.id}
+                style={{
+                  backgroundColor: '#1A1A1A',
+                  border: '1px solid #374151',
+                  borderRadius: '8px',
+                  padding: '20px'
+                }}
+              >
                 <div style={{
-                  backgroundColor: getStatusColor(order.status),
-                  color: '#fff',
-                  padding: '4px 12px',
-                  borderRadius: '16px',
-                  fontSize: '12px',
-                  fontWeight: 'bold'
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  marginBottom: '15px'
                 }}>
-                  {formatStatus(order.status)}
-                </div>
-              </div>
-
-              {/* Order Details */}
-              <div style={{ marginBottom: '15px' }}>
-                {order.items && (
-                  <div style={{
-                    color: '#fff',
-                    marginBottom: '5px'
-                  }}>
-                    Items: {order.items.join(', ')}
+                  <div>
+                    <h3 style={{
+                      color: '#FFFFFF',
+                      margin: '0 0 5px 0',
+                      fontSize: '18px'
+                    }}>
+                      {order.platform} Order
+                    </h3>
+                    <div style={{
+                      color: '#9CA3AF',
+                      fontSize: '14px'
+                    }}>
+                      Order ID: {order.id}
+                    </div>
                   </div>
-                )}
-                {order.amount && (
                   <div style={{
-                    color: '#00d4aa',
+                    backgroundColor: getStatusColor(order.status),
+                    color: '#FFFFFF',
+                    padding: '6px 14px',
+                    borderRadius: '16px',
+                    fontSize: '13px',
                     fontWeight: 'bold'
                   }}>
-                    ₹{order.amount}
+                    {formatStatus(order.status)}
                   </div>
-                )}
-                {order.eta && currentView === 'live' && (
-                  <div style={{
-                    color: '#ff9800',
-                    fontSize: '14px',
-                    marginTop: '5px'
-                  }}>
-                    ⏰ ETA: {order.eta}
-                  </div>
-                )}
-              </div>
+                </div>
 
-              {/* Actions */}
-              <div style={{
-                display: 'flex',
-                gap: '10px'
-              }}>
-                <button
-                  style={{
-                    backgroundColor: '#333',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '8px 16px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '12px'
-                  }}
-                >
-                  📱 Track Details
-                </button>
-                {currentView === 'completed' && (
+                {/* Order Details */}
+                <div style={{ marginBottom: '15px' }}>
+                  {order.items && (
+                    <div style={{
+                      color: '#FFFFFF',
+                      marginBottom: '5px'
+                    }}>
+                      Items: {order.items.join(', ')}
+                    </div>
+                  )}
+                  {order.amount && (
+                    <div style={{
+                      color: '#8B5CF6',
+                      fontWeight: 'bold',
+                      fontSize: '16px'
+                    }}>
+                      ₹{order.amount}
+                    </div>
+                  )}
+                  {order.eta && currentView === 'live' && (
+                    <div style={{
+                      color: '#F59E0B',
+                      fontSize: '14px',
+                      marginTop: '5px'
+                    }}>
+                      ETA: {order.eta}
+                    </div>
+                  )}
+                </div>
+
+                {/* Actions */}
+                <div style={{
+                  display: 'flex',
+                  gap: '10px'
+                }}>
                   <button
                     style={{
-                      backgroundColor: '#333',
-                      color: '#fff',
+                      backgroundColor: '#2A2A2A',
+                      color: '#FFFFFF',
                       border: 'none',
-                      padding: '8px 16px',
+                      padding: '10px 18px',
                       borderRadius: '6px',
                       cursor: 'pointer',
-                      fontSize: '12px'
+                      fontSize: '14px',
+                      fontWeight: '500'
                     }}
                   >
-                    🔄 Reorder
+                    📱 Track Details
                   </button>
-                )}
+                  {currentView === 'completed' && (
+                    <button
+                      style={{
+                        backgroundColor: '#333',
+                        color: '#fff',
+                        border: 'none',
+                        padding: '8px 16px',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                        fontSize: '12px'
+                      }}
+                    >
+                      🔄 Reorder
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Quick Order Button */}
       <div style={{

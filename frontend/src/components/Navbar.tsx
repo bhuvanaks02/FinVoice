@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 import {
   AppBar,
   Toolbar,
@@ -52,7 +53,7 @@ const Navbar: React.FC<NavbarProps> = ({ user, onMenuClick, onLogout }) => {
 
   const fetchBalanceData = async () => {
     try {
-      const token = localStorage.getItem('access_token');
+      const token = getAuthToken();
       if (!token) return;
 
       const response = await fetch('/api/groups', {

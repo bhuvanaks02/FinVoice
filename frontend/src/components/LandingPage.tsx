@@ -158,6 +158,47 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onNavigate }) => {
         </div>
       </header>
 
+    <div style={{
+      backgroundColor: '#0F0F0F',
+      color: '#FFFFFF',
+      minHeight: '100vh',
+      fontFamily: 'system-ui, Avenir, Helvetica, Arial, sans-serif'
+    }}>
+      {/* Header */}
+      <header style={{
+        backgroundColor: '#1A1A1A',
+        padding: '20px',
+        borderBottom: '1px solid #374151',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center'
+      }}>
+        <h1 style={{ color: '#8B5CF6', margin: 0, fontSize: '2rem', fontWeight: '600' }}>
+          FinVoice
+        </h1>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+          {walletConnection?.isConnected && (
+            <div style={{
+              backgroundColor: '#8B5CF6',
+              color: '#FFFFFF',
+              padding: '8px 12px',
+              borderRadius: '20px',
+              fontSize: '14px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px'
+            }} onClick={handleDisconnectWallet}>
+              <span>🔗</span>
+              <span>{walletConnection.address.slice(0, 6)}...{walletConnection.address.slice(-4)}</span>
+            </div>
+          )}
+          {user && (
+            <span style={{ fontSize: '16px' }}>Welcome, {user.username}</span>
+          )}
+        </div>
+      </header>
+
       {/* Hero Section */}
       <div style={{
         padding: '60px 20px',
@@ -203,7 +244,118 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onNavigate }) => {
         }}>
           Order food, book cabs, split expenses, and earn crypto tokens - all through natural voice commands powered by advanced AI.
         </p>
+      <div style={{
+        padding: '60px 20px',
+        textAlign: 'center',
+        maxWidth: '1200px',
+        margin: '0 auto'
+      }}>
+        <div style={{
+          backgroundColor: '#1A1A1A',
+          padding: '20px',
+          borderRadius: '8px',
+          marginBottom: '20px',
+          display: 'inline-block'
+        }}>
+          <span style={{ color: '#8B5CF6', fontSize: '14px', fontWeight: '600' }}>
+            AI-Powered Voice Commerce
+          </span>
+        </div>
 
+        <h1 style={{
+          fontSize: '3.5rem',
+          fontWeight: '800',
+          marginBottom: '20px',
+          background: 'linear-gradient(135deg, #8B5CF6, #A78BFA, #C4B5FD)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          color: 'transparent',
+          lineHeight: '1.2'
+        }}>
+          Voice Commerce
+          <br />
+          <span style={{ color: '#FFFFFF' }}>Reimagined</span>
+        </h1>
+
+        <p style={{
+          fontSize: '1.2rem',
+          color: '#9CA3AF',
+          marginBottom: '40px',
+          maxWidth: '600px',
+          marginLeft: 'auto',
+          marginRight: 'auto',
+          lineHeight: '1.6'
+        }}>
+          Order food, book cabs, split expenses, and earn crypto tokens - all through natural voice commands powered by advanced AI.
+        </p>
+
+        {/* Action Buttons */}
+        <div style={{
+          display: 'flex',
+          gap: '20px',
+          justifyContent: 'center',
+          flexWrap: 'wrap',
+          marginBottom: '40px'
+        }}>
+          <button
+            onClick={handleGetStarted}
+            style={{
+              backgroundColor: '#8B5CF6',
+              color: '#FFFFFF',
+              border: 'none',
+              padding: '16px 32px',
+              borderRadius: '8px',
+              fontSize: '18px',
+              fontWeight: '600',
+              cursor: 'pointer',
+              transition: 'all 0.2s ease',
+              boxShadow: '0 4px 20px rgba(139, 92, 246, 0.3)'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 6px 25px rgba(139, 92, 246, 0.4)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 4px 20px rgba(139, 92, 246, 0.3)';
+            }}
+          >
+            {user ? 'Open FinVoice' : 'Get Started Free'}
+          </button>
+
+          {!walletConnection?.isConnected && (
+            <button
+              onClick={handleConnectWallet}
+              disabled={isConnectingWallet}
+              style={{
+                backgroundColor: 'transparent',
+                color: '#8B5CF6',
+                border: '2px solid #8B5CF6',
+                padding: '16px 32px',
+                borderRadius: '8px',
+                fontSize: '18px',
+                fontWeight: '600',
+                cursor: isConnectingWallet ? 'not-allowed' : 'pointer',
+                transition: 'all 0.2s ease',
+                opacity: isConnectingWallet ? 0.6 : 1
+              }}
+              onMouseEnter={(e) => {
+                if (!isConnectingWallet) {
+                  e.currentTarget.style.backgroundColor = '#8B5CF6';
+                  e.currentTarget.style.color = '#FFFFFF';
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (!isConnectingWallet) {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                  e.currentTarget.style.color = '#8B5CF6';
+                }
+              }}
+            >
+              {isConnectingWallet ? 'Connecting...' : '🔗 Connect Wallet'}
+            </button>
+          )}
+        </div>
         {/* Action Buttons */}
         <div style={{
           display: 'flex',
@@ -657,7 +809,102 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onNavigate }) => {
           Start Your Journey Now
         </button>
       </div>
+      {/* CTA Section */}
+      <div style={{
+        padding: '60px 20px',
+        textAlign: 'center',
+        backgroundColor: 'rgba(139, 92, 246, 0.1)',
+        borderTop: '1px solid rgba(139, 92, 246, 0.3)'
+      }}>
+        <h2 style={{
+          fontSize: '2.5rem',
+          fontWeight: '700',
+          marginBottom: '20px',
+          color: '#FFFFFF'
+        }}>
+          Ready to Experience the Future?
+        </h2>
+        <p style={{
+          fontSize: '1.1rem',
+          color: '#9CA3AF',
+          marginBottom: '40px',
+          maxWidth: '600px',
+          marginLeft: 'auto',
+          marginRight: 'auto'
+        }}>
+          Join thousands of users who are already using voice commerce to simplify their daily lives
+        </p>
 
+        <button
+          onClick={handleGetStarted}
+          style={{
+            backgroundColor: '#8B5CF6',
+            color: '#FFFFFF',
+            border: 'none',
+            padding: '18px 36px',
+            borderRadius: '8px',
+            fontSize: '18px',
+            fontWeight: '600',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease',
+            boxShadow: '0 4px 20px rgba(139, 92, 246, 0.3)'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'translateY(-2px)';
+            e.currentTarget.style.boxShadow = '0 6px 25px rgba(139, 92, 246, 0.4)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'translateY(0)';
+            e.currentTarget.style.boxShadow = '0 4px 20px rgba(139, 92, 246, 0.3)';
+          }}
+        >
+          Start Your Journey Now
+        </button>
+      </div>
+
+      {/* Wallet Alert */}
+      {showWalletAlert && (
+        <div style={{
+          position: 'fixed',
+          top: '20px',
+          right: '20px',
+          backgroundColor: walletError ? '#EF4444' : '#10B981',
+          color: '#FFFFFF',
+          padding: '16px 20px',
+          borderRadius: '8px',
+          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.3)',
+          zIndex: 1000,
+          maxWidth: '400px'
+        }}>
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start'
+          }}>
+            <div>
+              <div style={{ fontWeight: '600', marginBottom: '4px' }}>
+                {walletError ? 'Wallet Connection Failed' : 'Wallet Connected!'}
+              </div>
+              <div style={{ fontSize: '14px' }}>
+                {walletError || 'Your wallet is now connected and ready to use.'}
+              </div>
+            </div>
+            <button
+              onClick={() => setShowWalletAlert(false)}
+              style={{
+                backgroundColor: 'transparent',
+                border: 'none',
+                color: '#FFFFFF',
+                fontSize: '20px',
+                cursor: 'pointer',
+                marginLeft: '10px'
+              }}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
       {/* Wallet Alert */}
       {showWalletAlert && (
         <div style={{
@@ -707,9 +954,17 @@ const LandingPage: React.FC<LandingPageProps> = ({ onLogin, onNavigate }) => {
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onLogin={handleLogin}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onLogin={handleLogin}
       />
     </div>
   );
 };
+    </div>
+  );
+};
 
+export default LandingPage;
 export default LandingPage;

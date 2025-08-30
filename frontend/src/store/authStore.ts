@@ -100,7 +100,7 @@ const setupAxiosInterceptors = (getState: () => AuthState & AuthActions) => {
     (response) => response,
     async (error) => {
       const { tokens, refreshToken: refreshAuthToken, logout } = getState()
-      
+
       if (error.response?.status === 401 && tokens?.refreshToken) {
         try {
           await refreshAuthToken()
@@ -111,7 +111,7 @@ const setupAxiosInterceptors = (getState: () => AuthState & AuthActions) => {
           return Promise.reject(refreshError)
         }
       }
-      
+
       return Promise.reject(error)
     }
   )
@@ -134,7 +134,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
         // Actions
         login: async (email: string, password: string, twoFactorToken?: string) => {
           set({ isLoading: true, error: null })
-          
+
           try {
             const response = await axios.post(`${API_BASE_URL}/api/auth/login`, {
               email: email,
@@ -142,16 +142,46 @@ export const useAuthStore = create<AuthState & AuthActions>()(
               two_factor_token: twoFactorToken,
             })
 
-            const { user, access_token, refresh_token, expires_in } = response.data
-            
+            // Handle both direct tokens and nested tokens structure
+            let access_token, refresh_token, user;
+
+            if (response.data.tokens) {
+              // Backend returns tokens nested
+              access_token = response.data.tokens.access_token;
+              refresh_token = response.data.tokens.refresh_token;
+              user = response.data.user;
+            } else {
+              // Backend returns tokens directly
+              access_token = response.data.access_token;
+              refresh_token = response.data.refresh_token;
+              user = response.data.user;
+            }
+
+            // Map backend user structure to our User interface
+            const mappedUser: User = {
+              id: user.id,
+              email: user.email,
+              username: user.username,
+              fullName: user.firstName && user.lastName ? `${user.firstName} ${user.lastName}` : user.fullName,
+              walletAddress: user.walletAddress,
+              role: user.role || 'user',
+              trustLevel: user.trustLevel || 100,
+              isVerified: user.isVerified || true,
+              profilePicture: user.profilePicture,
+              createdAt: user.createdAt || new Date().toISOString()
+            };
+
             const tokens: AuthTokens = {
               accessToken: access_token,
               refreshToken: refresh_token,
-              expiresAt: Date.now() + (expires_in * 1000),
+              expiresAt: Date.now() + (3600 * 1000), // Default 1 hour expiry
             }
 
+            // Store token in localStorage for component compatibility
+            localStorage.setItem('access_token', access_token);
+            
             set({
-              user,
+              user: mappedUser,
               tokens,
               isAuthenticated: true,
               isLoading: false,
@@ -170,7 +200,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         loginWithWallet: async (walletAddress: string, signature: string) => {
           set({ isLoading: true, error: null })
-          
+
           try {
             const response = await axios.post(`${API_BASE_URL}/api/auth/wallet-login`, {
               wallet_address: walletAddress,
@@ -178,12 +208,15 @@ export const useAuthStore = create<AuthState & AuthActions>()(
             })
 
             const { user, access_token, refresh_token, expires_in } = response.data
-            
+
             const tokens: AuthTokens = {
               accessToken: access_token,
               refreshToken: refresh_token,
               expiresAt: Date.now() + (expires_in * 1000),
             }
+
+            // Store token in localStorage for component compatibility
+            localStorage.setItem('access_token', access_token);
 
             set({
               user,
@@ -205,25 +238,19 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         register: async (userData) => {
           set({ isLoading: true, error: null })
-          
+
           try {
             const response = await axios.post(`${API_BASE_URL}/api/auth/register`, userData)
 
-            const { user, access_token, refresh_token, expires_in } = response.data
-            
-            const tokens: AuthTokens = {
-              accessToken: access_token,
-              refreshToken: refresh_token,
-              expiresAt: Date.now() + (expires_in * 1000),
-            }
-
+            // For registration, we might need to login after successful registration
+            // For now, just return success and let the user login
             set({
-              user,
-              tokens,
-              isAuthenticated: true,
               isLoading: false,
               error: null,
             })
+
+            // Return success message
+            return { success: true, message: 'Registration successful. Please login.' }
           } catch (error: any) {
             const errorMessage = error.response?.data?.error || 'Registration failed'
             set({
@@ -236,6 +263,9 @@ export const useAuthStore = create<AuthState & AuthActions>()(
         },
 
         logout: () => {
+          // Clear localStorage token for component compatibility
+          localStorage.removeItem('access_token');
+          
           set({
             user: null,
             tokens: null,
@@ -247,7 +277,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         refreshToken: async () => {
           const { tokens } = get()
-          
+
           if (!tokens?.refreshToken) {
             throw new Error('No refresh token available')
           }
@@ -258,7 +288,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
             })
 
             const { access_token, refresh_token, expires_in } = response.data
-            
+
             const newTokens: AuthTokens = {
               accessToken: access_token,
               refreshToken: refresh_token,
@@ -279,7 +309,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         linkWallet: async (walletAddress: string, signature: string) => {
           set({ isLoading: true, error: null })
-          
+
           try {
             const response = await axios.post(`${API_BASE_URL}/api/auth/link-wallet`, {
               wallet_address: walletAddress,
@@ -304,7 +334,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         updateProfile: async (updates: Partial<User>) => {
           set({ isLoading: true, error: null })
-          
+
           try {
             const response = await axios.put(`${API_BASE_URL}/api/auth/profile`, updates)
             const { user } = response.data
@@ -330,7 +360,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
 
         checkAuthStatus: async () => {
           const { tokens } = get()
-          
+
           if (!tokens?.accessToken) {
             return
           }
@@ -349,7 +379,7 @@ export const useAuthStore = create<AuthState & AuthActions>()(
           try {
             const response = await axios.get(`${API_BASE_URL}/api/auth/me`)
             const { user } = response.data
-            
+
             set({
               user,
               isAuthenticated: true,

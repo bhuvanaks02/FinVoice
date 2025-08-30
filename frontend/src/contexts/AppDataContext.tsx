@@ -45,12 +45,12 @@ export const AppDataProvider: React.FC<AppDataProviderProps> = ({ children }) =>
     loading: true,
     lastUpdated: null,
   });
-  
+
   const [isLoading, setIsLoading] = useState(false);
 
   const refreshData = async () => {
     if (isLoading) return; // Prevent multiple simultaneous requests
-    
+
     setIsLoading(true);
     try {
       const token = localStorage.getItem('access_token');

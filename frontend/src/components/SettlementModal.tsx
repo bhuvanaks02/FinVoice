@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 
 interface SettlementModalProps {
   isOpen: boolean;
@@ -36,7 +37,7 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
   const fetchGroupBalances = async () => {
     try {
       // Get current user ID from token
-      const token = localStorage.getItem('access_token');
+      const token = getAuthToken();
       const userData = localStorage.getItem('user_data');
       let currentUserId = null;
       
@@ -101,7 +102,7 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         },
         body: JSON.stringify(settlementRequestData)
       });

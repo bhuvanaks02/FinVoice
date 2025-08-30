@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAuthToken } from '../utils/auth';
 import {
   Box,
   Container,
@@ -95,14 +96,14 @@ const UnifiedDashboard: React.FC = () => {
       // Fetch dashboard summary
       const summaryResponse = await fetch('/api/dashboard/summary', {
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
       
       // Fetch orders
       const ordersResponse = await fetch('/api/orders/live', {
         headers: {
-          'Authorization': `Bearer ${localStorage.getItem('access_token')}`
+          'Authorization': `Bearer ${getAuthToken()}`
         }
       });
       
