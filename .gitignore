@@ -205,7 +205,7 @@ videos/
 .webdriver/
 
 # AI/ML models and cache
-models/
+
 *.model
 *.pkl
 *.pickle

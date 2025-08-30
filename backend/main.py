@@ -6,7 +6,7 @@ Complete implementation with all advanced services integrated
 
 import os
 import json
-import logging
+import logging 
 import sys
 import asyncio
 import uuid
@@ -16,7 +16,7 @@ from flask_cors import CORS
 from flask_socketio import SocketIO
 from dotenv import load_dotenv
 import psycopg2
-from psycopg2.extras import RealDictCursor
+from psycopg2.extras import RealDictCursor 
 
 # Import our simplified auth manager
 from services.auth_manager import create_auth_manager
@@ -2079,9 +2079,13 @@ def process_text():
         intelligent_agent = services.get('intelligent_agent')
         world_class_agent = services.get('world_class_agent')
         
+        print(f"DEBUG: intelligent_agent={intelligent_agent is not None}, world_class_agent={world_class_agent is not None}")
+        print(f"DEBUG: user_input='{user_input}'")
+        
         logger.info(f"🤖 Agent selection: intelligent_agent={intelligent_agent is not None}, world_class_agent={world_class_agent is not None}")
         
         if intelligent_agent:
+            print("DEBUG: Using intelligent agent!")
             # Process with new intelligent agent (OpenAI function calling)
             import asyncio
             
@@ -2098,6 +2102,7 @@ def process_text():
             else:
                 response_data = intelligent_agent.process_conversation(user_id, user_input)
                 
+            print(f"DEBUG: Intelligent agent response: {response_data.get('function_called', 'none')}")
             logger.info(f"Intelligent agent response: {response_data.get('intent', 'unknown')}")
             
             return jsonify({
@@ -2113,6 +2118,7 @@ def process_text():
             })
             
         elif world_class_agent:
+            print("DEBUG: Using world class agent (fallback)")
             # Process with world-class agent (includes all capabilities)
             import asyncio
             

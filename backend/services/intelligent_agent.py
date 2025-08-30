@@ -8,13 +8,30 @@ import os
 import json
 import uuid
 import logging
-from datetime import datetime
+from datetime import datetime, date
 from typing import Dict, Any, List, Optional
+from decimal import Decimal
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from openai import OpenAI
 
+from .mock_commerce_services import get_commerce_services
+from models.personal_expense import get_personal_expense_manager
+
 logger = logging.getLogger(__name__)
+
+def convert_for_json_serialization(obj):
+    """Convert Decimal and Date objects for JSON serialization"""
+    if isinstance(obj, Decimal):
+        return float(obj)
+    elif isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    elif isinstance(obj, dict):
+        return {key: convert_for_json_serialization(value) for key, value in obj.items()}
+    elif isinstance(obj, list):
+        return [convert_for_json_serialization(item) for item in obj]
+    else:
+        return obj
 
 class IntelligentFinanceAgent:
     """OpenAI-powered intelligent agent with perfect conversation understanding"""
@@ -23,6 +40,10 @@ class IntelligentFinanceAgent:
         self.openai_client = OpenAI(api_key=openai_key)
         self.postgres_url = postgres_url
         self.conversation_history = {}  # user_id -> conversation history
+        
+        # Initialize commerce services
+        self.commerce_services = get_commerce_services(postgres_url)
+        self.expense_manager = get_personal_expense_manager(postgres_url)
         
         # Define available functions for OpenAI
         self.available_functions = [
@@ -95,6 +116,93 @@ class IntelligentFinanceAgent:
                     "properties": {},
                     "required": []
                 }
+            },
+            {
+                "name": "get_ride_options",
+                "description": "Get available ride options and fare estimates for a trip",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pickup_location": {"type": "string", "description": "Pickup location address"},
+                        "destination": {"type": "string", "description": "Destination address"},
+                        "platform": {"type": "string", "enum": ["uber", "ola"], "default": "uber", "description": "Ride platform to use"}
+                    },
+                    "required": ["pickup_location", "destination"]
+                }
+            },
+            {
+                "name": "confirm_ride_booking", 
+                "description": "Confirm and book a ride when user confirms their choice after seeing ride options (e.g., 'yes book xl', 'confirm premier', 'book uberx')",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pickup_location": {"type": "string", "description": "Pickup location address"},
+                        "destination": {"type": "string", "description": "Destination address"},
+                        "platform": {"type": "string", "enum": ["uber", "ola"], "default": "uber", "description": "Ride platform to use"},
+                        "ride_type": {"type": "string", "description": "Selected ride type (UberX, Ola Mini, etc.)"},
+                        "payment_method": {"type": "string", "enum": ["wallet", "card", "cash"], "default": "wallet", "description": "Payment method"},
+                        "confirmed": {"type": "boolean", "description": "User confirmation to proceed with booking"}
+                    },
+                    "required": ["pickup_location", "destination", "ride_type", "confirmed"]
+                }
+            },
+            {
+                "name": "order_food",
+                "description": "Order food from restaurants using Zomato or Swiggy",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "items": {"type": "array", "items": {"type": "string"}, "description": "List of food items to order"},
+                        "quantities": {"type": "array", "items": {"type": "integer"}, "description": "Quantity for each item"},
+                        "restaurant_name": {"type": "string", "description": "Name of the restaurant"},
+                        "platform": {"type": "string", "enum": ["zomato", "swiggy"], "default": "zomato", "description": "Food delivery platform"},
+                        "delivery_address": {"type": "string", "description": "Delivery address"},
+                        "payment_method": {"type": "string", "enum": ["wallet", "card", "cash"], "default": "wallet", "description": "Payment method"}
+                    },
+                    "required": ["items"]
+                }
+            },
+            {
+                "name": "purchase_product",
+                "description": "Purchase products from ecommerce platforms like Amazon or Flipkart",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "items": {"type": "array", "items": {"type": "string"}, "description": "List of products to purchase"},
+                        "quantities": {"type": "array", "items": {"type": "integer"}, "description": "Quantity for each product"},
+                        "platform": {"type": "string", "enum": ["amazon", "flipkart"], "default": "amazon", "description": "Ecommerce platform"},
+                        "category": {"type": "string", "enum": ["Electronics", "Books", "Clothing", "Home & Garden", "Sports"], "default": "Electronics", "description": "Product category"},
+                        "delivery_address": {"type": "string", "description": "Delivery address"},
+                        "payment_method": {"type": "string", "enum": ["wallet", "card", "cod"], "default": "wallet", "description": "Payment method"}
+                    },
+                    "required": ["items"]
+                }
+            },
+            {
+                "name": "order_groceries",
+                "description": "Order groceries from quick commerce platforms like Blinkit, Zepto",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "items": {"type": "array", "items": {"type": "string"}, "description": "List of grocery items"},
+                        "quantities": {"type": "array", "items": {"type": "integer"}, "description": "Quantity for each item"},
+                        "platform": {"type": "string", "enum": ["blinkit", "zepto"], "default": "blinkit", "description": "Quick commerce platform"},
+                        "delivery_address": {"type": "string", "description": "Delivery address"},
+                        "payment_method": {"type": "string", "enum": ["wallet", "card"], "default": "wallet", "description": "Payment method"}
+                    },
+                    "required": ["items"]
+                }
+            },
+            {
+                "name": "get_spending_analytics",
+                "description": "Get detailed spending analytics and insights",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "period_days": {"type": "integer", "default": 30, "description": "Number of days to analyze"}
+                    },
+                    "required": []
+                }
             }
         ]
     
@@ -111,26 +219,38 @@ class IntelligentFinanceAgent:
             user_context = await self._get_user_context(user_id)
             
             # Create system message with context
-            system_message = f"""You are an intelligent financial assistant for FinVoice, a comprehensive expense management app.
+            system_message = f"""You are an intelligent financial assistant for FinVoice, a comprehensive expense management and commerce platform.
 
 USER CONTEXT:
 - User Groups: {', '.join([g['name'] for g in user_context['groups']]) if user_context['groups'] else 'No groups yet'}
 - Recent Activity: {user_context.get('recent_activity', 'No recent activity')}
 
 IMPORTANT INSTRUCTIONS:
-1. For expenses, ALWAYS ask for missing information (amount, description, category) before calling functions
-2. For group operations, use existing group names from user context when possible
-3. If user mentions adding friends like "add kat25" or "add john123", they want to add a FRIEND to a group, NOT an expense
-4. Usernames often contain numbers (kat25, john123) - these are NOT currency amounts
-5. Maintain conversation context - remember what was discussed previously
-6. Be conversational and helpful, ask clarifying questions when needed
+1. **COMMERCE CAPABILITIES**: You can book rides (Uber, Ola), order food (Zomato), buy products (Amazon), and order groceries (Blinkit)
+2. **ALWAYS ASK FOR REQUIRED INFO**: For rides (pickup, destination), food (items), shopping (items), expenses (amount, description)
+3. **BE PROACTIVE**: When users ask for commerce help, immediately use appropriate functions instead of giving generic responses
+4. **GROUP OPERATIONS**: Use existing group names from user context when possible
+5. **USERNAMES vs AMOUNTS**: "add kat25" = add friend, "add 200 rupees" = add expense
+6. **CONVERSATION FLOW**: Ask clarifying questions step-by-step, maintain context
 
-EXAMPLES:
+COMMERCE EXAMPLES:
+- "book a cab" / "can you book a ride" → call get_ride_options (ask for pickup/destination)
+- "yes book xl" / "confirm uberx" / "book the premier option" → call confirm_ride_booking (with ride type confirmation)
+- "order food from Dominos" → call order_food (ask for items if not specified)  
+- "buy a phone from Amazon" → call purchase_product (ask for specific product)
+- "get groceries" → call order_groceries (ask for items)
+- "check my spending" → call get_spending_analytics
+
+RIDE BOOKING FLOW:
+1. User: "book a cab" → get_ride_options 
+2. User: "yes book xl" / "confirm premier" → confirm_ride_booking with proper ride_type
+
+EXPENSE EXAMPLES:
 - "add kat25 my friend to the group" → call add_friend_to_group
-- "add 200 rupees for travel" → call add_personal_expense or add_group_expense (ask which)
-- "put it under travel and in the group guns, split equally" → call add_group_expense with travel category and guns group
+- "add 200 rupees for travel" → call add_personal_expense or add_group_expense
+- "split this expense with my group" → call add_group_expense
 
-Use the available functions to help the user manage their expenses effectively."""
+**KEY**: If someone asks about booking, ordering, buying, or commerce - USE THE COMMERCE FUNCTIONS immediately, don't say you can't help!"""
 
             # Make API call with function calling
             messages = [{"role": "system", "content": system_message}] + history[-10:]  # Keep last 10 messages
@@ -167,7 +287,7 @@ Use the available functions to help the user manage their expenses effectively."
                 history.append({
                     "role": "function",
                     "name": function_name,
-                    "content": json.dumps(function_result)
+                    "content": json.dumps(convert_for_json_serialization(function_result))
                 })
                 
                 # Get final response from AI
@@ -283,6 +403,18 @@ Use the available functions to help the user manage their expenses effectively."
                 return await self._get_user_groups(user_id)
             elif function_name == "get_balance_summary":
                 return await self._get_balance_summary(user_id)
+            elif function_name == "get_ride_options":
+                return await self._get_ride_options(user_id, **function_args)
+            elif function_name == "confirm_ride_booking":
+                return await self._confirm_ride_booking(user_id, **function_args)
+            elif function_name == "order_food":
+                return await self._order_food(user_id, **function_args)
+            elif function_name == "purchase_product":
+                return await self._purchase_product(user_id, **function_args)
+            elif function_name == "order_groceries":
+                return await self._order_groceries(user_id, **function_args)
+            elif function_name == "get_spending_analytics":
+                return await self._get_spending_analytics(user_id, **function_args)
             else:
                 return {"success": False, "error": f"Unknown function: {function_name}"}
                 
@@ -510,6 +642,195 @@ Use the available functions to help the user manage their expenses effectively."
             "pending_settlements": 0
         }
     
+    async def _get_ride_options(self, user_id: str, pickup_location: str, destination: str, 
+                               platform: str = 'uber') -> Dict[str, Any]:
+        """Get ride options and fare estimates"""
+        try:
+            if platform == 'uber':
+                service = self.commerce_services['uber']
+                options = service.get_ride_options(user_id, pickup_location, destination)
+            elif platform == 'ola':
+                service = self.commerce_services['ola'] 
+                options = service.get_ride_options(user_id, pickup_location, destination)
+            else:
+                return {"success": False, "error": f"Unsupported ride platform: {platform}"}
+                
+            return options
+            
+        except Exception as e:
+            logger.error(f"Getting ride options failed: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def _confirm_ride_booking(self, user_id: str, pickup_location: str, destination: str,
+                                   platform: str = 'uber', ride_type: str = 'UberX', 
+                                   payment_method: str = 'wallet', confirmed: bool = False) -> Dict[str, Any]:
+        """Confirm and book a ride after user confirmation"""
+        try:
+            if not confirmed:
+                return {"success": False, "error": "Booking cancelled by user"}
+            
+            # Map common ride type variations to proper names
+            ride_type_mapping = {
+                'uber': {
+                    'x': 'UberX',
+                    'uberx': 'UberX', 
+                    'xl': 'UberXL',
+                    'uberxl': 'UberXL',
+                    'premier': 'Uber Premier',
+                    'uber premier': 'Uber Premier'
+                },
+                'ola': {
+                    'mini': 'Ola Mini',
+                    'ola mini': 'Ola Mini',
+                    'micro': 'Ola Micro', 
+                    'ola micro': 'Ola Micro',
+                    'prime': 'Ola Prime',
+                    'ola prime': 'Ola Prime'
+                }
+            }
+            
+            # Normalize ride type
+            if platform in ride_type_mapping:
+                normalized_type = ride_type_mapping[platform].get(ride_type.lower(), ride_type)
+                ride_type = normalized_type
+                
+            if platform == 'uber':
+                service = self.commerce_services['uber']
+                result = service.book_ride(
+                    user_id=user_id,
+                    pickup=pickup_location,
+                    destination=destination,
+                    ride_type=ride_type,
+                    payment_method=payment_method
+                )
+            elif platform == 'ola':
+                service = self.commerce_services['ola']
+                result = service.book_ride(
+                    user_id=user_id,
+                    pickup=pickup_location,
+                    destination=destination,
+                    ride_type=ride_type,
+                    payment_method=payment_method
+                )
+            else:
+                return {"success": False, "error": f"Unsupported ride platform: {platform}"}
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"Ride booking confirmation failed: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def _order_food(self, user_id: str, items: List[str], quantities: List[int] = None,
+                         restaurant_name: str = None, platform: str = 'zomato',
+                         delivery_address: str = None, payment_method: str = 'wallet') -> Dict[str, Any]:
+        """Order food using commerce services"""
+        try:
+            if platform == 'zomato':
+                service = self.commerce_services['zomato']
+                result = service.order_food(
+                    user_id=user_id,
+                    items=items,
+                    quantities=quantities or [1] * len(items),
+                    restaurant_name=restaurant_name,
+                    delivery_address=delivery_address,
+                    payment_method=payment_method
+                )
+            else:
+                return {"success": False, "error": f"Unsupported food platform: {platform}"}
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"Food ordering failed: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def _purchase_product(self, user_id: str, items: List[str], quantities: List[int] = None,
+                               platform: str = 'amazon', category: str = 'Electronics',
+                               delivery_address: str = None, payment_method: str = 'wallet') -> Dict[str, Any]:
+        """Purchase products using ecommerce services"""
+        try:
+            if platform == 'amazon':
+                service = self.commerce_services['amazon']
+                result = service.purchase_product(
+                    user_id=user_id,
+                    items=items,
+                    quantities=quantities or [1] * len(items),
+                    category=category,
+                    delivery_address=delivery_address,
+                    payment_method=payment_method
+                )
+            else:
+                return {"success": False, "error": f"Unsupported ecommerce platform: {platform}"}
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"Product purchase failed: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def _order_groceries(self, user_id: str, items: List[str], quantities: List[int] = None,
+                              platform: str = 'blinkit', delivery_address: str = None,
+                              payment_method: str = 'wallet') -> Dict[str, Any]:
+        """Order groceries using quick commerce services"""
+        try:
+            if platform == 'blinkit':
+                service = self.commerce_services['blinkit']
+                result = service.order_groceries(
+                    user_id=user_id,
+                    items=items,
+                    quantities=quantities or [1] * len(items),
+                    delivery_address=delivery_address,
+                    payment_method=payment_method
+                )
+            else:
+                return {"success": False, "error": f"Unsupported grocery platform: {platform}"}
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"Grocery ordering failed: {e}")
+            return {"success": False, "error": str(e)}
+    
+    async def _get_spending_analytics(self, user_id: str, period_days: int = 30) -> Dict[str, Any]:
+        """Get comprehensive spending analytics"""
+        try:
+            analytics_data = self.expense_manager.get_analytics_data(user_id)
+            
+            # Format response message
+            summary = analytics_data['summary']
+            total_spent = summary.get('total_spent', 0) or 0
+            total_transactions = summary.get('total_transactions', 0) or 0
+            avg_transaction = summary.get('avg_transaction', 0) or 0
+            
+            message = f"📊 **Spending Analytics ({period_days} days)**\n\n"
+            message += f"💰 Total Spent: ₹{total_spent:.2f}\n"
+            message += f"📈 Transactions: {total_transactions}\n"
+            message += f"📊 Average: ₹{avg_transaction:.2f}\n\n"
+            
+            if analytics_data['commerce_analytics']:
+                message += "**By Commerce Type:**\n"
+                for commerce in analytics_data['commerce_analytics'][:3]:
+                    message += f"• {commerce['commerce_type'].title()}: ₹{commerce['total_spent']:.2f} ({commerce['transaction_count']} orders)\n"
+            
+            if analytics_data['platform_analytics']:
+                message += f"\n**Top Platforms:**\n"
+                for platform in analytics_data['platform_analytics'][:3]:
+                    message += f"• {platform['platform'].title()}: ₹{platform['total_spent']:.2f}\n"
+            
+            # Convert Decimal and Date objects for JSON serialization
+            analytics_data_converted = convert_for_json_serialization(analytics_data)
+            
+            return {
+                "success": True,
+                "analytics": analytics_data_converted,
+                "message": message
+            }
+            
+        except Exception as e:
+            logger.error(f"Analytics retrieval failed: {e}")
+            return {"success": False, "error": str(e)}
+
     def _generate_suggestions(self, function_name: str, function_result: Dict[str, Any]) -> List[str]:
         """Generate contextual suggestions based on the function executed"""
         if function_name == "create_expense_group" and function_result.get('success'):
@@ -518,8 +839,16 @@ Use the available functions to help the user manage their expenses effectively."
             return ['Add another friend', 'Add expense to group', 'Create new group']
         elif function_name in ["add_personal_expense", "add_group_expense"] and function_result.get('success'):
             return ['Add another expense', 'Check my balance', 'Create settlement']
+        elif function_name in ["get_ride_options", "confirm_ride_booking"] and function_result.get('success'):
+            return ['Book another ride', 'Order food', 'Check my spending', 'Add to group expense']
+        elif function_name == "order_food" and function_result.get('success'):
+            return ['Order more food', 'Book a ride', 'Check analytics', 'Share expense with group']
+        elif function_name in ["purchase_product", "order_groceries"] and function_result.get('success'):
+            return ['Buy more items', 'Check my spending', 'Order food', 'Book a ride']
+        elif function_name == "get_spending_analytics" and function_result.get('success'):
+            return ['Book a ride', 'Order food', 'Buy something', 'Add personal expense']
         else:
-            return ['Add an expense', 'Create a group', 'Check my balance', 'Add friends to group']
+            return ['Book a ride', 'Order food', 'Buy something', 'Add an expense', 'Check my spending']
 
 
 # Factory function for easy integration

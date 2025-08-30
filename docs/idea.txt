@@ -706,6 +706,271 @@ SETC Impact: Even 2% NPA reduction = ₹4000+ crore annual savings for banks
 Revenue Potential: Banks pay licensing fees for technology that transforms credit assessment
 ```
 
+#### Dual Token Economics: Loan Defaults vs Social Bad Behavior
+
+**Critical Design Decision: Why Different Treatments for Different Defaults**
+
+The SETC ecosystem employs two distinct punishment mechanisms based on the context and stakeholder relationships:
+
+**🏦 LOAN DEFAULTS** (`liquidateLoan` function)
+**Context**: Formal lending relationship with banks/fintechs
+**Treatment**: SETC tokens are **TRANSFERRED** to lender (not burned)
+
+```solidity
+// Transfer staked tokens to lender for liquidation
+uint256 liquidatedAmount = loan.stakedAmount;
+_transfer(address(this), msg.sender, liquidatedAmount);
+```
+
+**Characteristics**:
+- ✅ **Collateral-based system** - tokens serve as loan security
+- ✅ **Value recovery** - lender gets compensation 
+- ✅ **Commercial transaction** - formal loan agreement
+- ✅ **External party involved** - authorized lender recovers losses
+
+**👥 SOCIAL BAD BEHAVIOR** (`enforceSettlementDeadline` function)  
+**Context**: Peer-to-peer expense sharing commitment
+**Treatment**: SETC tokens are **BURNED** (permanently destroyed)
+
+```solidity
+// Burn defaulter's stake
+uint256 burnAmount = stakeAmount; // 100% burn for defaults
+_burn(address(this), burnAmount);
+```
+
+**Characteristics**:
+- ❌ **Social punishment** - breaking promises to friends/peers
+- ❌ **No value recovery** - tokens disappear forever
+- ❌ **Community-based** - harming group expense dynamics
+- ❌ **Pure penalty** - deterrent against antisocial behavior
+
+**Economic Logic Behind Dual Treatment**
+
+| Aspect | Loan Default | Bad Behavior |
+|--------|--------------|--------------|
+| **Relationship** | Business (B2B) | Social (P2P) |
+| **Recovery** | Lender needs compensation | Community needs deterrent |
+| **Value Flow** | Transfer to harmed party | Destroy to punish |
+| **Purpose** | Risk mitigation | Behavior modification |
+
+**Real-World Examples**
+
+**Loan Default Scenario**:
+```
+👤 User borrows $1000 from Chase Bank
+🔒 Stakes 50 SETC as collateral  
+❌ Fails to repay loan
+💸 Chase Bank receives the 50 SETC tokens
+✅ Bank recovers some value for the loss
+```
+
+**Bad Behavior Scenario**:
+```
+👥 Group of friends split $200 dinner bill
+🔒 Each stakes 10 SETC to ensure payment
+❌ One person never pays their share
+🔥 Their 10 SETC gets burned (destroyed)
+😠 Group is protected from freeloaders
+```
+
+**Game Theory Implications**
+
+**Loan Defaults**:
+- Creates **credit risk management**
+- Enables **institutional lending** 
+- Maintains **commercial relationships**
+- Follows **traditional collateral** models
+
+**Bad Behavior Burning**:
+- Creates **social accountability**
+- Prevents **tragedy of commons**
+- Builds **trust networks**
+- Enforces **community standards**
+
+**Why Both Are Needed**
+
+**Different Risk Profiles**:
+1. **Commercial Risk**: Needs compensation mechanism (liquidation)
+2. **Social Risk**: Needs deterrent mechanism (burning)
+
+**Different Stakeholders**:
+1. **Banks/Lenders**: Need asset recovery to continue lending
+2. **Friend Groups**: Need bad actors removed from ecosystem
+
+**Dual Token Utility**:
+The SETC token serves dual purposes:
+- 🏦 **Collateral Asset**: Transferable value for institutional lending
+- 🔥 **Behavior Bond**: Burnable stake for social accountability
+
+This creates a sophisticated economic system where the same token has different "fates" based on the context of its use - commercial recovery vs social punishment, enabling both institutional lending and peer-to-peer trust enforcement within a single tokenomic framework.
+
+#### Freemium Tokenomics: Lender Account vs Casual User Model
+
+**Revolutionary Business Model: Stakeable Credit Insurance for Lenders**
+
+The SETC ecosystem introduces a sophisticated dual-account system where default treatment depends on the user's account type, creating a powerful freemium revenue model:
+
+**🆓 CASUAL USER ACCOUNT** (Free Tier)
+**Default Behavior**: Complete token burn (existing `enforceSettlementDeadline` implementation)
+**Treatment**: SETC tokens are **BURNED** (permanently destroyed) on social defaults
+
+```solidity
+// Casual users lose everything on default - maintains strong deterrent
+uint256 burnAmount = stakeAmount; // 100% burn for defaults
+_burn(address(this), burnAmount);
+emit StakeBurned(expenseId, participant, burnAmount, "Casual user default");
+```
+
+**Characteristics**:
+- ❌ **Full Risk**: Complete stake loss maintains maximum behavior incentive
+- ❌ **No Insurance**: Zero protection against default scenarios
+- ❌ **High Stakes**: Only join groups they can 100% afford to settle
+- ✅ **Free Access**: No subscription fees, basic platform access
+
+**💎 LENDER ACCOUNT** (Premium Tier - ₹500-2000/month)
+**Default Behavior**: Token liquidation to recovery pool instead of burning
+**Treatment**: SETC tokens are **TRANSFERRED** for partial recovery (not burned)
+
+```solidity
+function enforceSettlementDeadline(uint256 expenseId) external {
+    ExpenseStake storage expense = expenses[expenseId];
+    
+    for (uint i = 0; i < expense.participants.length; i++) {
+        address participant = expense.participants[i];
+        
+        if (expense.stakes[participant] > 0 && !expense.settlementStatus[participant]) {
+            
+            // Check account type
+            if (_isLenderAccount(participant)) {
+                // LIQUIDATION: Transfer to recovery pool
+                _liquidateToRecoveryPool(participant, expenseId);
+            } else {
+                // BURN: Complete loss for casual users
+                _burnStake(participant, expenseId);
+            }
+        }
+    }
+}
+
+function _liquidateToRecoveryPool(address user, uint256 expenseId) internal {
+    uint256 stakeAmount = expenses[expenseId].stakes[user];
+    
+    // Option 1: Redistribute to non-defaulting participants
+    _redistributeToGroup(user, stakeAmount, expenseId);
+    
+    // Option 2: Transfer to platform insurance pool
+    // _transfer(address(this), insurancePool, stakeAmount);
+    
+    emit StakeLiquidated(expenseId, user, stakeAmount, "Lender account protection");
+}
+```
+
+**Characteristics**:
+- ✅ **Stake Protection**: Tokens liquidated instead of burned
+- ✅ **Insurance Coverage**: Guaranteed partial recovery mechanism
+- ✅ **Higher Risk Tolerance**: Can join larger value groups confidently
+- ✅ **Lending Privileges**: Can act as authorized lender in B2B transactions
+- 💰 **Premium Cost**: Monthly subscription for insurance protection
+
+**Strategic Business Model Benefits**
+
+**1. Revenue Generation**
+```
+Lender Account Subscription Tiers:
+💎 Basic Lender ($15/month): Liquidation instead of burn + standard credit limits
+👑 Premium Lender ($50/month): 50% stake insurance + higher credit limits + priority support
+🏆 Enterprise Lender ($200/month): Full stake insurance + B2B lending access + API privileges
+```
+
+**2. Risk-Reward Psychology**
+- **Casual Users**: High fear of total loss = extremely careful behavior
+- **Lender Users**: Moderate risk with insurance = active participation
+- **Platform**: Predictable revenue + user segmentation
+
+**3. Network Effects & Monetization**
+- **Casual Tier**: Builds network, creates deterrent effect
+- **Lender Tier**: Generates revenue, enables higher-value transactions  
+- **Graduation Path**: Natural funnel from casual to lender accounts
+
+**Account-Based Smart Contract Implementation**
+
+```solidity
+contract SETCMaster {
+    enum AccountType { CASUAL, BASIC_LENDER, PREMIUM_LENDER, ENTERPRISE_LENDER }
+    
+    struct UserAccount {
+        AccountType accountType;
+        uint256 subscriptionExpiry;
+        uint256 insuranceCoverage; // 0%, 50%, or 100%
+        uint256 creditMultiplier;
+        bool canLendB2B;
+    }
+    
+    mapping(address => UserAccount) public userAccounts;
+    
+    function _isLenderAccount(address user) internal view returns (bool) {
+        UserAccount memory account = userAccounts[user];
+        return account.accountType != AccountType.CASUAL && 
+               block.timestamp < account.subscriptionExpiry;
+    }
+    
+    function _getInsuranceCoverage(address user) internal view returns (uint256) {
+        if (!_isLenderAccount(user)) return 0;
+        return userAccounts[user].insuranceCoverage;
+    }
+    
+    function _redistributeToGroup(address defaulter, uint256 stakeAmount, uint256 expenseId) internal {
+        ExpenseStake storage expense = expenses[expenseId];
+        uint256 nonDefaulters = 0;
+        
+        // Count non-defaulting participants
+        for (uint i = 0; i < expense.participants.length; i++) {
+            if (expense.participants[i] != defaulter && 
+                expense.settlementStatus[expense.participants[i]]) {
+                nonDefaulters++;
+            }
+        }
+        
+        if (nonDefaulters > 0) {
+            uint256 redistributionAmount = stakeAmount / nonDefaulters;
+            
+            // Distribute defaulter's stake to good actors
+            for (uint i = 0; i < expense.participants.length; i++) {
+                address participant = expense.participants[i];
+                if (participant != defaulter && expense.settlementStatus[participant]) {
+                    _transfer(address(this), participant, redistributionAmount);
+                }
+            }
+        }
+    }
+}
+```
+
+**Game Theory Excellence**
+
+**Casual User Behavior**:
+- **Maximum Deterrent**: 100% loss creates strongest behavior modification
+- **Careful Selection**: Only join groups with trusted friends
+- **Upgrade Pressure**: Constant fear of total loss drives lender account consideration
+
+**Lender User Behavior**:
+- **Active Participation**: Insurance enables joining larger, higher-value groups
+- **Reliable Payment**: Still lose money but not everything
+- **Platform Loyalty**: Subscription creates switching costs and retention
+
+**Revenue Model Innovation**:
+- **Subscription MRR**: Predictable monthly revenue from lender accounts
+- **Network Effects**: More lenders = larger groups = more casual users wanting protection
+- **B2B Integration**: Enterprise lenders can participate in institutional lending
+- **Insurance Pool**: Platform manages risk and creates additional revenue streams
+
+**Market Positioning**:
+- **Casual Tier**: "High stakes, high responsibility" - attracts careful users
+- **Lender Tier**: "Protected participation" - attracts active commerce users
+- **Enterprise Tier**: "B2B lending infrastructure" - attracts business users
+
+This creates the world's first **stakeable credit insurance** system where users pay for protection against their own defaults, transforming traditional freemium models into sophisticated financial risk products.
+
 #### Time-Based Settlement System with Automatic Enforcement
 
 **Smart Contract Settlement Engine**
