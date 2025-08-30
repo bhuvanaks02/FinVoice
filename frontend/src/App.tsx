@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
 // Phase 1 Components - Simple and functional
+import LandingPage from './components/LandingPage';
 import AuthModal from './components/AuthModal';
 import ChatInterface from './components/ChatInterface';
 import OrdersTab from './components/OrdersTab';
@@ -25,13 +25,14 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Check if user is logged in
+    // Check if user is logged in using the localStorage approach
     const token = localStorage.getItem('access_token');
     const userData = localStorage.getItem('user_data') || localStorage.getItem('user');
     
     if (token && userData) {
       try {
-        setUser(JSON.parse(userData));
+        const parsedUser = JSON.parse(userData);
+        setUser(parsedUser);
       } catch (e) {
         localStorage.removeItem('access_token');
         localStorage.removeItem('user_data');
@@ -41,7 +42,7 @@ function App() {
     setLoading(false);
   }, []);
 
-  const handleLogin = (userData: any) => {
+  const handleLogin = (userData: { user: User; access_token: string }) => {
     setUser(userData.user);
     localStorage.setItem('access_token', userData.access_token);
     localStorage.setItem('user_data', JSON.stringify(userData.user));
@@ -53,6 +54,7 @@ function App() {
     localStorage.removeItem('access_token');
     localStorage.removeItem('user_data');
     localStorage.removeItem('user');
+    localStorage.removeItem('finvoice-auth-storage');
     setCurrentTab('chat');
   };
 
@@ -73,42 +75,12 @@ function App() {
 
   if (!user) {
     return (
-      <div style={{ 
-        backgroundColor: '#0a0a0a', 
-        color: '#fff', 
-        minHeight: '100vh',
-        padding: '20px',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center'
-      }}>
-        <h1 style={{ color: '#e94560', marginBottom: '10px' }}>FinVoice Phase 1</h1>
-        <p style={{ marginBottom: '30px', textAlign: 'center', maxWidth: '500px' }}>
-          AI-First Voice Commerce Platform<br/>
-          Order food, manage groups, track expenses - all through natural conversation
-        </p>
-        <button
-          onClick={() => setIsAuthOpen(true)}
-          style={{
-            backgroundColor: '#e94560',
-            color: '#fff',
-            border: 'none',
-            padding: '12px 24px',
-            borderRadius: '8px',
-            fontSize: '16px',
-            cursor: 'pointer'
-          }}
-        >
-          Get Started
-        </button>
-        
-        <AuthModal 
-          isOpen={isAuthOpen}
-          onClose={() => setIsAuthOpen(false)}
-          onLogin={handleLogin}
-        />
-      </div>
+      <LandingPage 
+        onLogin={handleLogin}
+        onNavigate={(tab: string) => {
+          setCurrentTab(tab);
+        }}
+      />
     );
   }
 
