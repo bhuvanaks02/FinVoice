@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>FinVoice Auth Fix</title>
+</head>
+<body>
+    <h1>FinVoice Authentication Fix</h1>
+    <p>Click the button below to store the authentication token in localStorage:</p>
+    <button onclick="fixAuth()">Fix Authentication</button>
+    <p id="status"></p>
+
+    <script>
+        function fixAuth() {
+            // Store the access token we got from registration
+            const token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiZDhlNzI1OTQtNjZhMy00MDUxLTgwYjEtMTQ1NmI3NWI1NjkwIiwiaWF0IjoxNzU1ODUzNzgzLCJleHAiOjE3NTU5NDAxODN9.KEkTruZtbXTEIIhZ9bja0nkSCZg6FaC0_0WMwCgDvMQ";
+            
+            localStorage.setItem('access_token', token);
+            
+            // Also store user info
+            localStorage.setItem('user', JSON.stringify({
+                user_id: "d8e72594-66a3-4051-80b1-1456b75b5690",
+                username: "test",
+                email: "test@test.com"
+            }));
+            
+            document.getElementById('status').innerHTML = '<span style="color: green;">✅ Authentication token stored! You can now use the chat interface.</span>';
+            
+            // Optionally redirect to the main app
+            setTimeout(() => {
+                window.location.href = 'http://localhost:5173';
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
