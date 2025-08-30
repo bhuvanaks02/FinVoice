@@ -1,0 +1,52 @@
+{
+  "name": "setc-blockchain",
+  "version": "1.0.0",
+  "description": "SETC (Settle Coin) smart contracts for settlement-based credit infrastructure",
+  "main": "hardhat.config.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy": "hardhat run scripts/deploy-master.js",
+    "deploy:localhost": "hardhat run scripts/deploy-master.js --network localhost",
+    "deploy:baseSepolia": "hardhat run scripts/deploy-master.js --network baseSepolia",
+    "deploy:base": "hardhat run scripts/deploy-master.js --network base",
+    "upgrade": "hardhat run scripts/upgrade-master.js",
+    "upgrade:localhost": "hardhat run scripts/upgrade-master.js --network localhost",
+    "upgrade:baseSepolia": "hardhat run scripts/upgrade-master.js --network baseSepolia",
+    "upgrade:base": "hardhat run scripts/upgrade-master.js --network base",
+    "verify": "hardhat run scripts/verify.js",
+    "verify:baseSepolia": "hardhat run scripts/verify.js --network baseSepolia",
+    "verify:base": "hardhat run scripts/verify.js --network base",
+    "setup": "hardhat run scripts/setup.js",
+    "setup:baseSepolia": "hardhat run scripts/setup.js --network baseSepolia",
+    "setup:base": "hardhat run scripts/setup.js --network base",
+    "clean": "hardhat clean",
+    "size": "hardhat size-contracts",
+    "gas": "REPORT_GAS=true hardhat test",
+    "coverage": "hardhat coverage"
+  },
+  "keywords": [
+    "blockchain",
+    "ethereum",
+    "base",
+    "defi",
+    "credit",
+    "settlement",
+    "tokenomics",
+    "hardhat"
+  ],
+  "author": "FinVoice Team",
+  "license": "MIT",
+  "dependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^6.1.0",
+    "@openzeppelin/contracts": "4.9.6",
+    "@openzeppelin/contracts-upgradeable": "^4.9.6",
+    "@openzeppelin/hardhat-upgrades": "^3.9.1",
+    "dotenv": "^17.2.1",
+    "hardhat": "^2.26.3"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-network-helpers": "^1.0.11"
+  }
+}
