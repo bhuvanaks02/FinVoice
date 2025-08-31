@@ -340,6 +340,18 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
 
   if (!isOpen) return null;
 
+  // Determine if form is valid based on settlement type
+  const isFormValid = () => {
+    if (settlementType === 'traditional') {
+      return selectedMember && amount && parseFloat(amount) > 0;
+    } else if (settlementType === 'blockchain') {
+      return walletConnection && selectedBlockchainExpense;
+    } else if (settlementType === 'liquidation') {
+      return walletConnection && selectedDefaultedExpense;
+    }
+    return false;
+  };
+
   return (
     <div style={{
       position: 'fixed',
@@ -428,148 +440,150 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
             )}
           </div>
 
-          {settlementType === 'traditional' ? (
+          {settlementType === 'traditional' && (
             <>
               {/* Member Selection */}
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ 
-              display: 'block', 
-              color: '#fff', 
-              marginBottom: '8px',
-              fontSize: '14px'
-            }}>
-              Settle with *
-            </label>
-            <select
-              value={selectedMember}
-              onChange={(e) => setSelectedMember(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '12px',
-                backgroundColor: '#0a0a0a',
-                border: '1px solid #333',
-                borderRadius: '4px',
-                color: '#fff',
-                fontSize: '14px'
-              }}
-              required
-            >
-              <option value="">Select a member...</option>
-              {groupMembers.map(member => (
-                <option key={member.user_id} value={member.user_id}>
-                  {member.full_name || member.username}
-                  {member.balance !== 0 && ` (Balance: ₹${Math.abs(member.balance)})`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Amount */}
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ 
-              display: 'block', 
-              color: '#fff', 
-              marginBottom: '8px',
-              fontSize: '14px'
-            }}>
-              Settlement Amount (₹) *
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '12px',
-                backgroundColor: '#0a0a0a',
-                border: '1px solid #333',
-                borderRadius: '4px',
-                color: '#fff',
-                fontSize: '14px'
-              }}
-              placeholder="Enter amount..."
-              required
-            />
-          </div>
-
-          {/* Quick Amount Suggestions */}
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ 
-              display: 'block', 
-              color: '#888', 
-              marginBottom: '8px',
-              fontSize: '12px'
-            }}>
-              Quick amounts:
-            </label>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              {[50, 100, 200, 500, 1000].map(amt => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setAmount(amt.toString())}
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ 
+                  display: 'block', 
+                  color: '#fff', 
+                  marginBottom: '8px',
+                  fontSize: '14px'
+                }}>
+                  Settle with *
+                </label>
+                <select
+                  value={selectedMember}
+                  onChange={(e) => setSelectedMember(e.target.value)}
                   style={{
-                    backgroundColor: '#333',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '6px 12px',
+                    width: '100%',
+                    padding: '12px',
+                    backgroundColor: '#0a0a0a',
+                    border: '1px solid #333',
                     borderRadius: '4px',
-                    fontSize: '12px',
-                    cursor: 'pointer'
+                    color: '#fff',
+                    fontSize: '14px'
                   }}
+                  required
                 >
-                  ₹{amt}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Settlement Info */}
-          <div style={{
-            backgroundColor: '#0a0a0a',
-            padding: '15px',
-            borderRadius: '4px',
-            marginBottom: '20px',
-            border: '1px solid #333'
-          }}>
-            <div style={{ color: '#888', fontSize: '12px', marginBottom: '8px' }}>
-              How settlements work:
-            </div>
-            <ul style={{ 
-              color: '#fff', 
-              fontSize: '12px',
-              margin: 0,
-              paddingLeft: '16px'
-            }}>
-              <li>You create a settlement request</li>
-              <li>The other person gets notified</li>
-              <li>Both parties must confirm the settlement</li>
-              <li>Once confirmed, balances are updated</li>
-            </ul>
-          </div>
-
-          {/* Preview */}
-          {selectedMember && amount && (
-            <div style={{
-              backgroundColor: '#0a0a0a',
-              padding: '15px',
-              borderRadius: '4px',
-              marginBottom: '20px'
-            }}>
-              <div style={{ color: '#00d4aa', fontSize: '14px', marginBottom: '5px' }}>
-                Settlement Preview:
+                  <option value="">Select a member...</option>
+                  {groupMembers.map(member => (
+                    <option key={member.user_id} value={member.user_id}>
+                      {member.full_name || member.username}
+                      {member.balance !== 0 && ` (Balance: ₹${Math.abs(member.balance)})`}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div style={{ color: '#fff', fontSize: '14px' }}>
-                You are settling ₹{amount} with{' '}
-                {groupMembers.find(m => m.user_id === selectedMember)?.full_name ||
-                 groupMembers.find(m => m.user_id === selectedMember)?.username}
+
+              {/* Amount */}
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ 
+                  display: 'block', 
+                  color: '#fff', 
+                  marginBottom: '8px',
+                  fontSize: '14px'
+                }}>
+                  Settlement Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    backgroundColor: '#0a0a0a',
+                    border: '1px solid #333',
+                    borderRadius: '4px',
+                    color: '#fff',
+                    fontSize: '14px'
+                  }}
+                  placeholder="Enter amount..."
+                  required
+                />
               </div>
-            </div>
-          )}
+
+              {/* Quick Amount Suggestions */}
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ 
+                  display: 'block', 
+                  color: '#888', 
+                  marginBottom: '8px',
+                  fontSize: '12px'
+                }}>
+                  Quick amounts:
+                </label>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {[50, 100, 200, 500, 1000].map(amt => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setAmount(amt.toString())}
+                      style={{
+                        backgroundColor: '#333',
+                        color: '#fff',
+                        border: 'none',
+                        padding: '6px 12px',
+                        borderRadius: '4px',
+                        fontSize: '12px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ₹{amt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Settlement Info */}
+              <div style={{
+                backgroundColor: '#0a0a0a',
+                padding: '15px',
+                borderRadius: '4px',
+                marginBottom: '20px',
+                border: '1px solid #333'
+              }}>
+                <div style={{ color: '#888', fontSize: '12px', marginBottom: '8px' }}>
+                  How settlements work:
+                </div>
+                <ul style={{ 
+                  color: '#fff', 
+                  fontSize: '12px',
+                  margin: 0,
+                  paddingLeft: '16px'
+                }}>
+                  <li>You create a settlement request</li>
+                  <li>The other person gets notified</li>
+                  <li>Both parties must confirm the settlement</li>
+                  <li>Once confirmed, balances are updated</li>
+                </ul>
+              </div>
+
+              {/* Preview */}
+              {selectedMember && amount && (
+                <div style={{
+                  backgroundColor: '#0a0a0a',
+                  padding: '15px',
+                  borderRadius: '4px',
+                  marginBottom: '20px'
+                }}>
+                  <div style={{ color: '#00d4aa', fontSize: '14px', marginBottom: '5px' }}>
+                    Settlement Preview:
+                  </div>
+                  <div style={{ color: '#fff', fontSize: '14px' }}>
+                    You are settling ₹{amount} with{' '}
+                    {groupMembers.find(m => m.user_id === selectedMember)?.full_name ||
+                     groupMembers.find(m => m.user_id === selectedMember)?.username}
+                  </div>
+                </div>
+              )}
             </>
-          ) : (
+          )}
+
+          {settlementType === 'blockchain' && (
             <>
               {/* Blockchain Settlement Section */}
               <div style={{ marginBottom: '20px' }}>
@@ -670,7 +684,9 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
                 </div>
               )}
             </>
-          ) : settlementType === 'liquidation' ? (
+          )}
+
+          {settlementType === 'liquidation' && (
             <>
               {/* Liquidation Section */}
               <div style={{ marginBottom: '20px' }}>
@@ -777,7 +793,7 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
                 </div>
               )}
             </>
-          ) : null}
+          )}
 
           {/* Action Buttons */}
           <div style={{
@@ -803,17 +819,19 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={loading || !amount || !selectedMember}
+              disabled={loading || !isFormValid()}
               style={{
-                backgroundColor: loading || !amount || !selectedMember ? '#666' : '#00d4aa',
-                color: loading || !amount || !selectedMember ? '#fff' : '#0a0a0a',
+                backgroundColor: loading || !isFormValid() ? '#666' : '#00d4aa',
+                color: loading || !isFormValid() ? '#fff' : '#0a0a0a',
                 border: 'none',
                 padding: '10px 20px',
                 borderRadius: '4px',
-                cursor: loading || !amount || !selectedMember ? 'not-allowed' : 'pointer'
+                cursor: loading || !isFormValid() ? 'not-allowed' : 'pointer'
               }}
             >
-              {loading ? 'Creating...' : 'Create Settlement'}
+              {loading ? 'Processing...' : 
+               settlementType === 'liquidation' ? 'Liquidate Expense' :
+               settlementType === 'blockchain' ? 'Settle Blockchain Expense' : 'Create Settlement'}
             </button>
           </div>
         </form>

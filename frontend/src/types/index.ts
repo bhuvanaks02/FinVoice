@@ -244,6 +244,7 @@ export interface GroupMember {
   balance: number; // positive means owed to them, negative means they owe
   joinedAt: string;
   status: 'active' | 'inactive' | 'pending';
+  wallet_address?: string; // Optional wallet address for blockchain features
 }
 
 export interface GroupSettings {

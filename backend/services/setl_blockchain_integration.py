@@ -180,20 +180,39 @@ class SETCService:
             if not creator_wallet or not participants:
                 return {'success': False, 'message': 'Invalid parameters'}
             
+            # Ensure all addresses are properly checksummed
+            try:
+                checksummed_creator = self.web3.to_checksum_address(creator_wallet.lower())
+                checksummed_participants = []
+                
+                for addr in participants:
+                    # Skip if not a valid address format (e.g., user IDs)
+                    if addr and len(addr) == 42 and addr.startswith('0x'):
+                        checksummed_participants.append(self.web3.to_checksum_address(addr.lower()))
+                    else:
+                        logger.warning(f"Invalid address format in participants: {addr}")
+                        
+                if not checksummed_participants:
+                    return {'success': False, 'message': 'No valid wallet addresses provided in participants'}
+                    
+            except Exception as addr_error:
+                logger.error(f"Address validation failed: {addr_error}")
+                return {'success': False, 'message': f'Invalid address format: {str(addr_error)}'}
+            
             # Convert amount to wei
             stake_wei = self.web3.to_wei(stake_amount, 'ether')
             
             # Build transaction
             tx_data = self.contract.functions.createExpense(
-                participants,
+                checksummed_participants,
                 stake_wei,
                 settlement_hours,
                 description
             ).build_transaction({
-                'from': creator_wallet,
+                'from': checksummed_creator,
                 'gas': 500000,
                 'gasPrice': self.web3.to_wei('20', 'gwei'),
-                'nonce': self.web3.eth.get_transaction_count(creator_wallet)
+                'nonce': self.web3.eth.get_transaction_count(checksummed_creator)
             })
             
             # Return unsigned transaction data for frontend to sign

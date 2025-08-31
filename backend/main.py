@@ -3427,9 +3427,9 @@ def get_group_members(group_id):
             conn.close()
             return jsonify({'error': 'Access denied - not a group member'}), 403
         
-        # Get all group members with user details
+        # Get all group members with user details including wallet addresses
         cursor.execute("""
-            SELECT gm.user_id, gm.role, gm.joined_at, u.username, u.full_name
+            SELECT gm.user_id, gm.role, gm.joined_at, u.username, u.full_name, u.wallet_address
             FROM group_members gm
             LEFT JOIN users u ON gm.user_id::uuid = u.id
             WHERE gm.group_id = %s
@@ -3447,7 +3447,8 @@ def get_group_members(group_id):
                 'username': member['username'] or 'Unknown',
                 'full_name': member['full_name'] or member['username'] or 'Unknown',
                 'role': member['role'],
-                'joined_at': member['joined_at'].isoformat() if member['joined_at'] else None
+                'joined_at': member['joined_at'].isoformat() if member['joined_at'] else None,
+                'wallet_address': member['wallet_address'] # Include wallet address for blockchain features
             })
         
         return jsonify({

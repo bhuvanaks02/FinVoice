@@ -144,7 +144,15 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
     try {
       if (useBlockchain) {
         // Create SETC blockchain expense
-        const participants = groupMembers.map(member => member.user_id); // TODO: Should be wallet addresses
+        // Get wallet addresses for group members (fallback to creator's address if not available)
+        const participants = groupMembers
+          .map(member => member.wallet_address || member.user?.walletAddress || walletConnection.address)
+          .filter((addr, index, self) => addr && self.indexOf(addr) === index); // Remove duplicates and nulls
+        
+        // Ensure creator's wallet is included
+        if (!participants.includes(walletConnection.address)) {
+          participants.push(walletConnection.address);
+        }
         
         const blockchainExpenseData = {
           creator_wallet: walletConnection.address,
