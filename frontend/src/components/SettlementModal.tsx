@@ -205,7 +205,37 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
 
         if (response.ok) {
           const data = await response.json();
-          if (data.success) {
+          if (data.success && data.tx_data && data.requires_user_signature) {
+            // Backend prepared liquidation transaction data, now send to user's wallet for signing
+            try {
+              // Send transaction using wallet service
+              const txResponse = await walletService.sendTransaction(data.tx_data);
+
+              // Wait for transaction confirmation
+              alert('Liquidation transaction sent! Waiting for confirmation...');
+              const receipt = await txResponse.wait();
+
+              if (receipt.status === 1) {
+                const expense = defaultedExpenses.find(e => e.id === selectedDefaultedExpense);
+                alert(`Liquidation successful! You earned ${expense?.liquidationReward || 0} SETC as liquidation reward.`);
+                onSettlementCreated?.();
+                onClose();
+                resetForm();
+              } else {
+                alert('Liquidation transaction failed. Please try again.');
+              }
+            } catch (txError: any) {
+              console.error('Liquidation transaction error:', txError);
+              if (txError.code === 4001) {
+                alert('Liquidation transaction cancelled by user');
+              } else if (txError.code === -32603) {
+                alert('Liquidation transaction failed: ' + (txError.data?.message || txError.message));
+              } else {
+                alert('Liquidation transaction failed: ' + txError.message);
+              }
+            }
+          } else if (data.success) {
+            // Fallback for non-transaction responses
             const expense = defaultedExpenses.find(e => e.id === selectedDefaultedExpense);
             alert(`Liquidation successful! You earned ${expense?.liquidationReward || 0} SETC as liquidation reward.`);
             onSettlementCreated?.();
@@ -254,8 +284,37 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
 
         if (response.ok) {
           const data = await response.json();
-          if (data.success) {
-            alert('Blockchain expense settled successfully! You earned SETC rewards.');
+          if (data.success && data.tx_data && data.requires_user_signature) {
+            // Backend prepared settlement transaction data, now send to user's wallet for signing
+            try {
+              // Send transaction using wallet service
+              const txResponse = await walletService.sendTransaction(data.tx_data);
+
+              // Wait for transaction confirmation
+              alert('Settlement transaction sent! Waiting for confirmation...');
+              const receipt = await txResponse.wait();
+
+              if (receipt.status === 1) {
+                alert('Blockchain expense settled successfully! You earned SETC rewards.');
+                onSettlementCreated?.();
+                onClose();
+                resetForm();
+              } else {
+                alert('Settlement transaction failed. Please try again.');
+              }
+            } catch (txError: any) {
+              console.error('Settlement transaction error:', txError);
+              if (txError.code === 4001) {
+                alert('Settlement transaction cancelled by user');
+              } else if (txError.code === -32603) {
+                alert('Settlement transaction failed: ' + (txError.data?.message || txError.message));
+              } else {
+                alert('Settlement transaction failed: ' + txError.message);
+              }
+            }
+          } else if (data.success) {
+            // Fallback for non-transaction responses
+            alert('Expense settled successfully!');
             onSettlementCreated?.();
             onClose();
             resetForm();

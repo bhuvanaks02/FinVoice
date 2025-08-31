@@ -1,12 +1,15 @@
+/* Import Global Premium Styles */
+@import './styles/globals.css';
+
 :root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
   line-height: 1.6;
   font-weight: 400;
   font-size: 16px;
 
   color-scheme: dark;
   color: #FFFFFF;
-  background-color: #0F0F0F;
+  background-color: #0a0a0f;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;

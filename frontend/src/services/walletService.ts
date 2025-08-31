@@ -8,7 +8,7 @@ import type { WalletConnection, SETCBalance, WalletError } from '../types/wallet
 export type { WalletConnection, SETCBalance, WalletError };
 
 // Contract addresses and ABI
-const CONTRACT_ADDRESS = '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512';
+const CONTRACT_ADDRESS = '0x70e0bA845a1A0F2DA3359C97E0285013525FFC49';
 const SETC_ABI = [
     // ERC20 Functions
     "function balanceOf(address owner) view returns (uint256)",
@@ -69,7 +69,47 @@ class WalletService {
             }
 
             const address = accounts[0];
-            const chainId = await ethereum.request({ method: 'eth_chainId' });
+            let chainId = await ethereum.request({ method: 'eth_chainId' });
+
+            // Check if we're on the correct network (Hardhat localhost = 1337)
+            const expectedChainId = '0x539'; // 1337 in hex
+            if (chainId !== expectedChainId) {
+                try {
+                    // Try to switch to Hardhat network
+                    await ethereum.request({
+                        method: 'wallet_switchEthereumChain',
+                        params: [{ chainId: expectedChainId }],
+                    });
+                    chainId = expectedChainId;
+                } catch (switchError: any) {
+                    // If network doesn't exist, add it
+                    if (switchError.code === 4902) {
+                        try {
+                            await ethereum.request({
+                                method: 'wallet_addEthereumChain',
+                                params: [
+                                    {
+                                        chainId: expectedChainId,
+                                        chainName: 'Hardhat Local',
+                                        nativeCurrency: {
+                                            name: 'Ether',
+                                            symbol: 'ETH',
+                                            decimals: 18,
+                                        },
+                                        rpcUrls: ['http://127.0.0.1:8545'],
+                                        blockExplorerUrls: null,
+                                    },
+                                ],
+                            });
+                            chainId = expectedChainId;
+                        } catch (addError) {
+                            throw new Error('Please manually switch to Hardhat Local network in MetaMask (Chain ID: 1337, RPC: http://127.0.0.1:8545)');
+                        }
+                    } else {
+                        throw new Error('Please switch to Hardhat Local network in MetaMask');
+                    }
+                }
+            }
 
             // Initialize ethers provider and signer
             this.provider = new ethers.BrowserProvider(ethereum);
@@ -362,6 +402,54 @@ class WalletService {
             };
         } catch (error) {
             console.error('Error getting expense details:', error);
+            throw error;
+        }
+    }
+
+    // Send raw transaction data (from backend tx_data)
+    async sendTransaction(txData: any): Promise<any> {
+        try {
+            // Ensure wallet is connected and signer is available
+            if (!this.connection?.signer) {
+                console.log('No signer available, attempting to reconnect wallet...');
+                await this.connectWallet();
+                if (!this.connection?.signer) {
+                    throw new Error('Wallet not connected or signer not available');
+                }
+            }
+
+            // Check if we're on the correct network
+            const ethereum = (window as any).ethereum;
+            const currentChainId = await ethereum.request({ method: 'eth_chainId' });
+            const expectedChainId = '0x539'; // 1337 in hex
+
+            if (currentChainId !== expectedChainId) {
+                // Try to switch to correct network before sending transaction
+                await ethereum.request({
+                    method: 'wallet_switchEthereumChain',
+                    params: [{ chainId: expectedChainId }],
+                });
+                
+                // Reinitialize provider and signer after network switch
+                this.provider = new ethers.BrowserProvider(ethereum);
+                const newSigner = await this.provider.getSigner();
+                this.connection.signer = newSigner;
+                this.setcContract = new ethers.Contract(CONTRACT_ADDRESS, SETC_ABI, newSigner);
+            }
+
+            // Send transaction using the signer
+            const txResponse = await this.connection.signer.sendTransaction({
+                to: txData.to,
+                data: txData.data,
+                gasLimit: txData.gas,
+                gasPrice: txData.gasPrice,
+                value: txData.value || '0x0'
+            });
+
+            // Return transaction response so caller can wait for confirmation
+            return txResponse;
+        } catch (error) {
+            console.error('Error sending transaction:', error);
             throw error;
         }
     }

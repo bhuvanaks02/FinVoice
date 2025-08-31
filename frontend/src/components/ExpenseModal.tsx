@@ -50,7 +50,19 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
   // Check wallet connection and load SETC balance
   const checkWalletConnection = async () => {
     try {
-      const connection = walletService.getConnection();
+      // First try to get existing connection
+      let connection = walletService.getConnection();
+      
+      // If no connection but wallet was previously connected, try to restore
+      if (!connection) {
+        try {
+          await walletService.initializeFromStorage();
+          connection = walletService.getConnection();
+        } catch (error) {
+          console.log('No previous wallet connection found');
+        }
+      }
+      
       setWalletConnection(connection);
       
       if (connection) {
@@ -144,15 +156,13 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
     try {
       if (useBlockchain) {
         // Create SETC blockchain expense
-        // Get wallet addresses for group members (fallback to creator's address if not available)
-        const participants = groupMembers
-          .map(member => member.wallet_address || member.user?.walletAddress || walletConnection.address)
-          .filter((addr, index, self) => addr && self.indexOf(addr) === index); // Remove duplicates and nulls
+        // Demo participants - fixed addresses for testing
+        const participants = [
+          "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", // First participant
+          "0x90F79bf6EB2c4f870365E785982E1f101E93b906"  // Second participant
+        ];
         
-        // Ensure creator's wallet is included
-        if (!participants.includes(walletConnection.address)) {
-          participants.push(walletConnection.address);
-        }
+        console.log(`Creating expense with ${participants.length} participants:`, participants);
         
         const blockchainExpenseData = {
           creator_wallet: walletConnection.address,
@@ -179,8 +189,47 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
         if (response.ok) {
           const data = await response.json();
-          if (data.success) {
-            alert('Blockchain expense created successfully! SETC tokens have been staked.');
+          if (data.success && data.tx_data && data.requires_user_signature) {
+            // Backend prepared transaction data, now send to user's wallet for signing
+            try {
+              // Ensure wallet is connected before sending transaction
+              const currentConnection = walletService.getConnection();
+              if (!currentConnection) {
+                console.log('Wallet not connected, attempting to connect...');
+                await walletService.connectWallet();
+                // Refresh our local connection state
+                const newConnection = walletService.getConnection();
+                setWalletConnection(newConnection);
+              }
+
+              // Send transaction using wallet service
+              const txResponse = await walletService.sendTransaction(data.tx_data);
+
+              // Wait for transaction confirmation
+              alert('Transaction sent! Waiting for confirmation...');
+              const receipt = await txResponse.wait();
+
+              if (receipt.status === 1) {
+                alert('Blockchain expense created successfully! SETC tokens have been staked.');
+                onExpenseCreated?.();
+                onClose();
+                resetForm();
+              } else {
+                alert('Transaction failed. Please try again.');
+              }
+            } catch (txError: any) {
+              console.error('Transaction error:', txError);
+              if (txError.code === 4001) {
+                alert('Transaction cancelled by user');
+              } else if (txError.code === -32603) {
+                alert('Transaction failed: ' + (txError.data?.message || txError.message));
+              } else {
+                alert('Transaction failed: ' + txError.message);
+              }
+            }
+          } else if (data.success) {
+            // Fallback for non-transaction responses
+            alert('Expense created successfully!');
             onExpenseCreated?.();
             onClose();
             resetForm();

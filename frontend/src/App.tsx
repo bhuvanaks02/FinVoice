@@ -165,16 +165,24 @@ function App() {
 
   if (loading) {
     return (
-      <div style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        height: '100vh',
-        backgroundColor: '#0F0F0F',
-        color: '#FFFFFF',
-        fontSize: '18px'
-      }}>
-        Loading FinVoice Phase 1...
+      <div className="loading-screen">
+        <div className="loading-content">
+          <div className="loading-logo">
+            <div className="logo-gradient">FinVoice</div>
+            <div className="logo-subtitle">Premium Financial Intelligence</div>
+          </div>
+          <div className="loading-spinner">
+            <div className="spinner-ring"></div>
+            <div className="spinner-ring"></div>
+            <div className="spinner-ring"></div>
+          </div>
+          <div className="loading-text">Initializing workspace...</div>
+        </div>
+        <div className="loading-particles">
+          {Array.from({ length: 50 }).map((_, i) => (
+            <div key={i} className={`particle particle-${i % 3}`}></div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -184,171 +192,119 @@ function App() {
   }
 
   return (
-    <div style={{
-      backgroundColor: '#0F0F0F',
-      color: '#FFFFFF',
-      minHeight: '100vh',
-      display: 'flex',
-      flexDirection: 'column'
-    }}>
+    <div className="app-container">
+      <div className="app-background">
+        <div className="gradient-orb orb-1"></div>
+        <div className="gradient-orb orb-2"></div>
+        <div className="gradient-orb orb-3"></div>
+        <div className="neural-grid"></div>
+      </div>
+      
       {/* Header */}
-      <header style={{
-        backgroundColor: '#1A1A1A',
-        padding: '12px 20px',
-        borderBottom: '1px solid #374151',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center'
-      }}>
-        <h2 style={{ color: '#8B5CF6', margin: 0, fontSize: '1.8rem', fontWeight: '600' }}>FinVoice</h2>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '20px', fontSize: '16px' }}>
-          <span>Welcome, {user.username}</span>
-          
-          {/* SETC Balance Display */}
-          {walletConnection && (
-            <div style={{
-              backgroundColor: '#374151',
-              padding: '6px 12px',
-              borderRadius: '8px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              color: '#10B981'
-            }}>
-              <span style={{ fontSize: '14px', fontWeight: '600' }}>
-                {setcBalance.formattedBalance} SETC
-              </span>
-              <div style={{
-                width: '8px',
-                height: '8px',
-                backgroundColor: '#10B981',
-                borderRadius: '50%'
-              }} />
+      <header className="app-header">
+        <div className="header-content">
+          <div className="brand-section">
+            <h2 className="app-logo">
+              <span className="logo-icon">⬢</span>
+              <span className="logo-text">FinVoice</span>
+              <span className="logo-badge">AI</span>
+            </h2>
+            <div className="status-indicator">
+              <div className="status-dot"></div>
+              <span>Live</span>
             </div>
-          )}
+          </div>
           
-          {/* Wallet Connection Button */}
-          {walletConnection ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{
-                backgroundColor: '#10B981',
-                padding: '6px 12px',
-                borderRadius: '6px',
-                fontSize: '12px',
-                fontWeight: '600'
-              }}>
-                Connected: {walletConnection.address.slice(0, 6)}...{walletConnection.address.slice(-4)}
+          <div className="header-controls">
+            <div className="user-welcome">
+              <div className="user-avatar">
+                {user.username.charAt(0).toUpperCase()}
               </div>
-              <button
-                onClick={handleDisconnectWallet}
-                style={{
-                  backgroundColor: '#EF4444',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontSize: '12px',
-                  fontWeight: '600'
-                }}
-              >
-                Disconnect
-              </button>
+              <div className="user-info">
+                <span className="user-name">{user.username}</span>
+                <span className="user-status">Premium User</span>
+              </div>
             </div>
-          ) : (
-            <button
-              onClick={handleConnectWallet}
-              disabled={isWalletLoading}
-              style={{
-                backgroundColor: '#8B5CF6',
-                color: '#FFFFFF',
-                border: 'none',
-                padding: '8px 16px',
-                borderRadius: '6px',
-                cursor: isWalletLoading ? 'not-allowed' : 'pointer',
-                fontSize: '14px',
-                fontWeight: '600',
-                opacity: isWalletLoading ? 0.7 : 1
-              }}
-            >
-              {isWalletLoading ? 'Connecting...' : 'Connect Wallet'}
+            
+            {/* SETC Balance Display */}
+            {walletConnection && (
+              <div className="balance-widget">
+                <div className="balance-icon">💎</div>
+                <div className="balance-info">
+                  <span className="balance-label">SETC</span>
+                  <span className="balance-amount">{setcBalance.formattedBalance}</span>
+                </div>
+                <div className="balance-pulse"></div>
+              </div>
+            )}
+            
+            {/* Wallet Connection Button */}
+            {walletConnection ? (
+              <div className="wallet-section">
+                <div className="wallet-status connected">
+                  <div className="wallet-icon">🔗</div>
+                  <span>{walletConnection.address.slice(0, 6)}...{walletConnection.address.slice(-4)}</span>
+                </div>
+                <button className="btn btn-danger btn-sm" onClick={handleDisconnectWallet}>
+                  Disconnect
+                </button>
+              </div>
+            ) : (
+              <button 
+                className="btn btn-primary" 
+                onClick={handleConnectWallet}
+                disabled={isWalletLoading}
+              >
+                <span className="btn-icon">🔗</span>
+                <span>{isWalletLoading ? 'Connecting...' : 'Connect Wallet'}</span>
+                {isWalletLoading && <div className="btn-spinner"></div>}
+              </button>
+            )}
+            
+            <button className="btn btn-ghost" onClick={handleLogout}>
+              <span className="btn-icon">🚪</span>
+              <span>Logout</span>
             </button>
-          )}
-          
-          <button
-            onClick={handleLogout}
-            style={{
-              backgroundColor: 'transparent',
-              color: '#FFFFFF',
-              border: '1px solid #374151',
-              padding: '8px 16px',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontSize: '14px'
-            }}
-          >
-            Logout
-          </button>
+          </div>
         </div>
       </header>
 
       {/* Navigation Tabs */}
-      <nav style={{
-        backgroundColor: '#1A1A1A',
-        padding: '0 20px',
-        borderBottom: '1px solid #374151',
-        display: 'flex',
-        gap: '0',
-        overflowX: 'auto',
-        scrollbarWidth: 'none',
-        msOverflowStyle: 'none'
-      }}>
-        {[
-          { id: 'chat', label: 'Chat' },
-          { id: 'orders', label: 'Orders' },
-          { id: 'groups', label: 'Groups' },
-          { id: 'friends', label: 'Friends' },
-          { id: 'requests', label: 'Requests' },
-          { id: 'budget', label: 'Budget' },
-          { id: 'analytics', label: 'Analytics' }
-        ].map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setCurrentTab(tab.id)}
-            style={{
-              backgroundColor: currentTab === tab.id ? '#8B5CF6' : 'transparent',
-              color: '#FFFFFF',
-              border: 'none',
-              padding: '14px 24px',
-              cursor: 'pointer',
-              borderBottom: currentTab === tab.id ? '2px solid #8B5CF6' : '2px solid transparent',
-              whiteSpace: 'nowrap',
-              minWidth: 'fit-content',
-              fontSize: '16px',
-              fontWeight: '500'
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <nav className="app-navigation">
+        <div className="nav-container">
+          {[
+            { id: 'chat', label: '💬 Chat', icon: '💬' },
+            { id: 'orders', label: '📦 Orders', icon: '📦' },
+            { id: 'groups', label: '👥 Groups', icon: '👥' },
+            { id: 'friends', label: '👨‍👩‍👧‍👦 Friends', icon: '👨‍👩‍👧‍👦' },
+            { id: 'requests', label: '📋 Requests', icon: '📋' },
+            { id: 'budget', label: '💰 Budget', icon: '💰' },
+            { id: 'analytics', label: '📊 Analytics', icon: '📊' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setCurrentTab(tab.id)}
+              className={`nav-tab ${currentTab === tab.id ? 'active' : ''}`}
+            >
+              <span className="nav-icon">{tab.icon}</span>
+              <span className="nav-label">{tab.label.split(' ')[1]}</span>
+              {currentTab === tab.id && <div className="nav-active-indicator"></div>}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {/* Main Content */}
-      <main style={{
-        flex: 1,
-        padding: '20px',
-        height: 'calc(100vh - 120px)', // Responsive height calculation
-        overflow: 'hidden', // Prevent double scrollbars
-        display: 'flex',
-        flexDirection: 'column'
-      }}>
-        {currentTab === 'chat' && <ChatInterface user={user} />}
-        {currentTab === 'orders' && <OrdersTab user={user} />}
-        {currentTab === 'groups' && <GroupsTab user={user} />}
-        {currentTab === 'friends' && <FriendsTab user={user} />}
-        {currentTab === 'requests' && <RequestsTab />}
-        {currentTab === 'budget' && <BudgetTab user={user} />}
-        {currentTab === 'analytics' && <AnalyticsTab user={user} />}
+      <main className="app-main">
+        <div className="content-wrapper">
+          {currentTab === 'chat' && <ChatInterface user={user} />}
+          {currentTab === 'orders' && <OrdersTab user={user} />}
+          {currentTab === 'groups' && <GroupsTab user={user} />}
+          {currentTab === 'friends' && <FriendsTab user={user} />}
+          {currentTab === 'requests' && <RequestsTab />}
+          {currentTab === 'budget' && <BudgetTab user={user} />}
+          {currentTab === 'analytics' && <AnalyticsTab user={user} />}
+        </div>
       </main>
       
       {/* Notification Banner */}

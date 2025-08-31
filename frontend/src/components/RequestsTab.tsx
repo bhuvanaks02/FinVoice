@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getAuthToken } from '../utils/auth';
+import { walletService } from '../services/walletService';
+import type { WalletConnection } from '../types/wallet';
 
 interface ExpenseRequest {
   id: string;
@@ -14,6 +16,10 @@ interface ExpenseRequest {
   total_amount: number;
   your_share: number;
   created_at: string;
+  // Blockchain fields
+  use_blockchain?: boolean;
+  stake_amount?: number;
+  blockchain_expense_id?: string;
 }
 
 interface SettlementRequest {
@@ -65,10 +71,26 @@ const RequestsTab: React.FC = () => {
   const [sentSettlementRequests, setSentSettlementRequests] = useState<SentSettlementRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [processingRequest, setProcessingRequest] = useState<string | null>(null);
+  const [walletConnection, setWalletConnection] = useState<WalletConnection | null>(null);
 
   useEffect(() => {
     fetchRequests();
+    checkWalletConnection();
   }, [activeTab]);
+
+  // Check wallet connection for blockchain approvals
+  const checkWalletConnection = async () => {
+    try {
+      let connection = walletService.getConnection();
+      if (!connection) {
+        await walletService.initializeFromStorage();
+        connection = walletService.getConnection();
+      }
+      setWalletConnection(connection);
+    } catch (error) {
+      console.error('Error checking wallet connection:', error);
+    }
+  };
 
   const fetchRequests = async () => {
     setLoading(true);
@@ -85,6 +107,8 @@ const RequestsTab: React.FC = () => {
 
         if (response.ok) {
           const data = await response.json();
+          console.log('Pending requests API response:', data);
+          console.log('First expense request:', data.expense_requests?.[0]);
           if (data.success) {
             setExpenseRequests(data.expense_requests || []);
             setSettlementRequests(data.settlement_requests || []);
@@ -115,25 +139,73 @@ const RequestsTab: React.FC = () => {
   const approveExpenseRequest = async (requestId: string) => {
     setProcessingRequest(requestId);
     try {
-      const token = getAuthToken();
-      const response = await fetch(`/api/requests/expense/${requestId}/approve`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
+      // Find the request to check if it's blockchain
+      const request = expenseRequests.find(req => req.id === requestId);
+      const isBlockchainExpense = request?.use_blockchain;
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success) {
-          alert('Expense approved successfully!');
-          fetchRequests(); // Refresh the list
+      if (isBlockchainExpense) {
+        // Handle blockchain expense approval
+        if (!walletConnection) {
+          alert('Please connect your wallet to approve blockchain expenses');
+          return;
+        }
+
+        // First approve in the backend to get transaction data
+        const token = getAuthToken();
+        const response = await fetch(`/api/setc/expense/stake`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            expense_id: request.blockchain_expense_id || request.expense_id,
+            participant_wallet: walletConnection.address,
+            stake_amount: request.stake_amount || 10.0
+          })
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success && data.tx_data && data.requires_user_signature) {
+            // Send blockchain transaction
+            try {
+              const txResponse = await walletService.sendTransaction(data.tx_data);
+              alert('Staking transaction sent! Waiting for confirmation...');
+              
+              const receipt = await txResponse.wait();
+              if (receipt.status === 1) {
+                // For blockchain expenses, update database after successful blockchain transaction
+                try {
+                  await approveExpenseInDatabase(requestId, true); // Bypass blockchain check
+                } catch (dbError) {
+                  console.warn('Database update failed after successful blockchain transaction:', dbError);
+                  // Don't fail the whole process if database update fails
+                }
+                alert('Blockchain expense approved successfully! You have staked SETC tokens.');
+                fetchRequests();
+              } else {
+                alert('Blockchain transaction failed. Please try again.');
+              }
+            } catch (txError: any) {
+              console.error('Blockchain transaction error:', txError);
+              if (txError.code === 4001) {
+                alert('Transaction cancelled by user');
+              } else {
+                alert('Blockchain transaction failed: ' + txError.message);
+              }
+            }
+          } else {
+            alert(data.error || data.message || 'Failed to prepare staking transaction');
+          }
         } else {
-          alert(data.error || 'Failed to approve expense');
+          alert('Failed to prepare blockchain staking');
         }
       } else {
-        alert('Failed to approve expense');
+        // Handle traditional expense approval
+        await approveExpenseInDatabase(requestId);
+        alert('Expense approved successfully!');
+        fetchRequests();
       }
     } catch (error) {
       console.error('Failed to approve expense:', error);
@@ -143,34 +215,122 @@ const RequestsTab: React.FC = () => {
     }
   };
 
+  const approveExpenseInDatabase = async (requestId: string, bypassBlockchainCheck = false) => {
+    const token = getAuthToken();
+    const response = await fetch(`/api/requests/expense/${requestId}/approve`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        bypass_blockchain_check: bypassBlockchainCheck
+      })
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      
+      // If this is a blockchain expense that should use staking
+      if (errorData.blockchain_expense || errorData.requires_staking) {
+        throw new Error('This is a blockchain expense that requires staking through MetaMask');
+      }
+      
+      throw new Error('Failed to approve expense in database');
+    }
+
+    const data = await response.json();
+    if (!data.success) {
+      throw new Error(data.error || 'Failed to approve expense');
+    }
+  };
+
   const approveSettlementRequest = async (requestId: string) => {
     setProcessingRequest(requestId);
     try {
+      // For settlements, we need blockchain transactions too
+      if (!walletConnection) {
+        alert('Please connect your wallet to approve settlement');
+        return;
+      }
+
+      // Call settlement endpoint to get transaction data
       const token = getAuthToken();
-      const response = await fetch(`/api/requests/settlement/${requestId}/approve`, {
+      const response = await fetch(`/api/setc/expense/settle`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
-        }
+        },
+        body: JSON.stringify({
+          expense_id: requestId, // Use request ID as expense ID for demo
+          settler_wallet: walletConnection.address
+        })
       });
 
       if (response.ok) {
         const data = await response.json();
-        if (data.success) {
-          alert('Settlement approved successfully!');
-          fetchRequests(); // Refresh the list
+        if (data.success && data.tx_data && data.requires_user_signature) {
+          // Send blockchain transaction
+          try {
+            const txResponse = await walletService.sendTransaction(data.tx_data);
+            alert('Settlement transaction sent! Waiting for confirmation...');
+            
+            const receipt = await txResponse.wait();
+            if (receipt.status === 1) {
+              // After successful blockchain transaction, approve in database
+              try {
+                await approveSettlementInDatabase(requestId, true); // Bypass blockchain check
+              } catch (dbError) {
+                console.warn('Database update failed after successful settlement transaction:', dbError);
+              }
+              alert('Settlement approved successfully! You earned SETC rewards.');
+              fetchRequests();
+            } else {
+              alert('Settlement transaction failed. Please try again.');
+            }
+          } catch (txError: any) {
+            console.error('Settlement transaction error:', txError);
+            if (txError.code === 4001) {
+              alert('Settlement transaction cancelled by user');
+            } else {
+              alert('Settlement transaction failed: ' + txError.message);
+            }
+          }
         } else {
-          alert(data.error || 'Failed to approve settlement');
+          alert(data.error || data.message || 'Failed to prepare settlement transaction');
         }
       } else {
-        alert('Failed to approve settlement');
+        alert('Failed to prepare settlement transaction');
       }
     } catch (error) {
       console.error('Failed to approve settlement:', error);
       alert('Failed to approve settlement');
     } finally {
       setProcessingRequest(null);
+    }
+  };
+
+  const approveSettlementInDatabase = async (requestId: string, bypassBlockchainCheck = false) => {
+    const token = getAuthToken();
+    const response = await fetch(`/api/requests/settlement/${requestId}/approve`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        bypass_blockchain_check: bypassBlockchainCheck
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to approve settlement in database');
+    }
+
+    const data = await response.json();
+    if (!data.success) {
+      throw new Error(data.error || 'Failed to approve settlement');
     }
   };
 
@@ -286,8 +446,22 @@ const RequestsTab: React.FC = () => {
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                             <div style={{ flex: 1 }}>
-                              <div style={{ color: '#8B5CF6', fontWeight: 'bold', fontSize: '16px' }}>
-                                {request.expense_title}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                                <div style={{ color: '#8B5CF6', fontWeight: 'bold', fontSize: '16px' }}>
+                                  {request.expense_title}
+                                </div>
+                                {request.use_blockchain && (
+                                  <div style={{ 
+                                    backgroundColor: '#00d4aa', 
+                                    color: '#0a0a0a', 
+                                    padding: '4px 8px', 
+                                    borderRadius: '4px', 
+                                    fontSize: '12px',
+                                    fontWeight: '600'
+                                  }}>
+                                    🔗 BLOCKCHAIN
+                                  </div>
+                                )}
                               </div>
                               <div style={{ color: '#9CA3AF', marginBottom: '8px' }}>
                                 {request.expense_description}
@@ -302,6 +476,11 @@ const RequestsTab: React.FC = () => {
                                 <div style={{ color: '#e94560' }}>
                                   Your Share: ₹{request.your_share.toFixed(2)}
                                 </div>
+                                {request.use_blockchain && request.stake_amount && (
+                                  <div style={{ color: '#00d4aa' }}>
+                                    Stake: {request.stake_amount} SETC
+                                  </div>
+                                )}
                               </div>
                               <div style={{ color: '#666', fontSize: '12px' }}>
                                 {new Date(request.created_at).toLocaleDateString()}
@@ -320,7 +499,7 @@ const RequestsTab: React.FC = () => {
                                 fontWeight: 'bold'
                               }}
                             >
-                              {processingRequest === request.id ? 'Processing...' : 'Accept'}
+                              {processingRequest === request.id ? 'Processing...' : (request.use_blockchain ? 'Stake & Accept' : 'Accept')}
                             </button>
                           </div>
                         </div>
