@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getAuthToken } from '../utils/auth';
+import { walletService } from '../services/walletService';
+import type { WalletConnection, SETCBalance } from '../types/wallet';
 
 interface ExpenseModalProps {
   isOpen: boolean;
@@ -29,12 +31,39 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [groupMembers, setGroupMembers] = useState<Friend[]>([]);
   const [customSplits, setCustomSplits] = useState<{[key: string]: number}>({});
   const [loading, setLoading] = useState(false);
+  
+  // SETC Blockchain Integration
+  const [useBlockchain, setUseBlockchain] = useState(false);
+  const [stakeAmount, setStakeAmount] = useState('10');
+  const [settlementHours, setSettlementHours] = useState('72');
+  const [walletConnection, setWalletConnection] = useState<WalletConnection | null>(null);
+  const [setcBalance, setSETCBalance] = useState<SETCBalance>({ balance: 0, formattedBalance: '0.00' });
+  const [balanceLoading, setBalanceLoading] = useState(false);
 
   useEffect(() => {
     if (isOpen && groupId) {
       fetchGroupMembers();
+      checkWalletConnection();
     }
   }, [isOpen, groupId]);
+
+  // Check wallet connection and load SETC balance
+  const checkWalletConnection = async () => {
+    try {
+      const connection = walletService.getConnection();
+      setWalletConnection(connection);
+      
+      if (connection) {
+        setBalanceLoading(true);
+        const balance = await walletService.getSETCBalance();
+        setSETCBalance(balance);
+        setBalanceLoading(false);
+      }
+    } catch (error) {
+      console.error('Error checking wallet connection:', error);
+      setBalanceLoading(false);
+    }
+  };
 
   const fetchGroupMembers = async () => {
     try {
@@ -76,6 +105,31 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
       return;
     }
 
+    // Blockchain-specific validations
+    if (useBlockchain) {
+      if (!walletConnection) {
+        alert('Please connect your wallet to create blockchain expenses');
+        return;
+      }
+
+      const stakeAmountFloat = parseFloat(stakeAmount);
+      if (!stakeAmountFloat || stakeAmountFloat <= 0) {
+        alert('Please enter a valid stake amount');
+        return;
+      }
+
+      if (setcBalance.balance < stakeAmountFloat) {
+        alert(`Insufficient SETC balance. You have ${setcBalance.formattedBalance} SETC but need ${stakeAmountFloat} SETC for staking.`);
+        return;
+      }
+
+      const hours = parseInt(settlementHours);
+      if (!hours || hours < 1) {
+        alert('Please enter valid settlement hours (minimum 1 hour)');
+        return;
+      }
+    }
+
     // Validate custom splits if unequal
     if (splitType === 'unequal') {
       const totalCustomSplit = Object.values(customSplits).reduce((sum, val) => sum + (val || 0), 0);
@@ -88,42 +142,79 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
     setLoading(true);
 
     try {
-      const expenseData = {
-        amount: expenseAmount,
-        description: description.trim(),
-        group_id: groupId,
-        category,
-        split_type: splitType,
-        split_data: splitType === 'unequal' ? { splits: customSplits } : {}
-      };
+      if (useBlockchain) {
+        // Create SETC blockchain expense
+        const participants = groupMembers.map(member => member.user_id); // TODO: Should be wallet addresses
+        
+        const blockchainExpenseData = {
+          creator_wallet: walletConnection.address,
+          participants: participants,
+          stake_amount: parseFloat(stakeAmount),
+          settlement_hours: parseInt(settlementHours),
+          description: description.trim(),
+          // Include traditional expense fields for database record
+          amount: expenseAmount,
+          group_id: groupId,
+          category,
+          split_type: splitType,
+          split_data: splitType === 'unequal' ? { splits: customSplits } : {}
+        };
 
-      const response = await fetch('/api/expenses/create', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${getAuthToken()}`
-        },
-        body: JSON.stringify(expenseData)
-      });
+        const response = await fetch('/api/setc/expense/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getAuthToken()}`
+          },
+          body: JSON.stringify(blockchainExpenseData)
+        });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success) {
-          alert('Expense created successfully!');
-          onExpenseCreated?.();
-          onClose();
-          
-          // Reset form
-          setAmount('');
-          setDescription('');
-          setCategory('food');
-          setSplitType('equal');
-          setCustomSplits({});
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success) {
+            alert('Blockchain expense created successfully! SETC tokens have been staked.');
+            onExpenseCreated?.();
+            onClose();
+            resetForm();
+          } else {
+            alert(data.error || data.message || 'Failed to create blockchain expense');
+          }
         } else {
-          alert(data.error || 'Failed to create expense');
+          alert('Failed to create blockchain expense');
         }
       } else {
-        alert('Failed to create expense');
+        // Create regular expense
+        const expenseData = {
+          amount: expenseAmount,
+          description: description.trim(),
+          group_id: groupId,
+          category,
+          split_type: splitType,
+          split_data: splitType === 'unequal' ? { splits: customSplits } : {}
+        };
+
+        const response = await fetch('/api/expenses/create', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getAuthToken()}`
+          },
+          body: JSON.stringify(expenseData)
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success) {
+            alert('Expense created successfully!');
+            onExpenseCreated?.();
+            onClose();
+            resetForm();
+          } else {
+            alert(data.error || 'Failed to create expense');
+          }
+        } else {
+          alert('Failed to create expense');
+        }
       }
     } catch (error) {
       console.error('Failed to create expense:', error);
@@ -131,6 +222,17 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const resetForm = () => {
+    setAmount('');
+    setDescription('');
+    setCategory('food');
+    setSplitType('equal');
+    setCustomSplits({});
+    setUseBlockchain(false);
+    setStakeAmount('10');
+    setSettlementHours('72');
   };
 
   const updateCustomSplit = (userId: string, value: string) => {
@@ -267,6 +369,124 @@ const ExpenseModal: React.FC<ExpenseModalProps> = ({
               <option value="travel">Travel</option>
               <option value="general">General</option>
             </select>
+          </div>
+
+          {/* SETC Blockchain Integration */}
+          <div style={{ marginBottom: '20px', padding: '15px', border: '1px solid #444', borderRadius: '8px', backgroundColor: '#0f0f0f' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#fff', marginBottom: '15px' }}>
+              <input
+                type="checkbox"
+                checked={useBlockchain}
+                onChange={(e) => setUseBlockchain(e.target.checked)}
+                style={{ width: '18px', height: '18px' }}
+              />
+              <span style={{ fontSize: '16px', fontWeight: '600' }}>🔗 Use SETC Blockchain</span>
+              <span style={{ fontSize: '12px', color: '#888', marginLeft: '10px' }}>
+                (Secure with staking & automatic settlement)
+              </span>
+            </label>
+
+            {useBlockchain && (
+              <>
+                {/* Wallet Status */}
+                <div style={{ marginBottom: '15px', padding: '10px', backgroundColor: '#1a1a1a', borderRadius: '4px' }}>
+                  {walletConnection ? (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ color: '#10B981', fontSize: '14px' }}>
+                        ✅ Wallet: {walletConnection.address.slice(0, 6)}...{walletConnection.address.slice(-4)}
+                      </div>
+                      <div style={{ color: '#10B981', fontSize: '14px', fontWeight: '600' }}>
+                        {balanceLoading ? 'Loading...' : `${setcBalance.formattedBalance} SETC`}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ color: '#EF4444', fontSize: '14px' }}>
+                      ❌ Wallet not connected - Please connect your wallet first
+                    </div>
+                  )}
+                </div>
+
+                {/* Stake Amount */}
+                <div style={{ marginBottom: '15px' }}>
+                  <label style={{ 
+                    display: 'block', 
+                    color: '#fff', 
+                    marginBottom: '8px',
+                    fontSize: '14px'
+                  }}>
+                    Stake Amount (SETC) *
+                    <span style={{ fontSize: '12px', color: '#888', marginLeft: '10px' }}>
+                      Required to create blockchain expense
+                    </span>
+                  </label>
+                  <input
+                    type="number"
+                    value={stakeAmount}
+                    onChange={(e) => setStakeAmount(e.target.value)}
+                    min="1"
+                    step="1"
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      backgroundColor: '#0a0a0a',
+                      border: `1px solid ${setcBalance.balance < parseFloat(stakeAmount || '0') ? '#EF4444' : '#333'}`,
+                      borderRadius: '4px',
+                      color: '#fff',
+                      fontSize: '14px'
+                    }}
+                    placeholder="10"
+                  />
+                  {setcBalance.balance < parseFloat(stakeAmount || '0') && (
+                    <div style={{ color: '#EF4444', fontSize: '12px', marginTop: '5px' }}>
+                      Insufficient balance. You need {stakeAmount} SETC but have {setcBalance.formattedBalance} SETC.
+                    </div>
+                  )}
+                </div>
+
+                {/* Settlement Hours */}
+                <div style={{ marginBottom: '15px' }}>
+                  <label style={{ 
+                    display: 'block', 
+                    color: '#fff', 
+                    marginBottom: '8px',
+                    fontSize: '14px'
+                  }}>
+                    Settlement Deadline (Hours) *
+                    <span style={{ fontSize: '12px', color: '#888', marginLeft: '10px' }}>
+                      Time limit for expense settlement
+                    </span>
+                  </label>
+                  <select
+                    value={settlementHours}
+                    onChange={(e) => setSettlementHours(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '12px',
+                      backgroundColor: '#0a0a0a',
+                      border: '1px solid #333',
+                      borderRadius: '4px',
+                      color: '#fff',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value="24">24 hours (1 day)</option>
+                    <option value="48">48 hours (2 days)</option>
+                    <option value="72">72 hours (3 days)</option>
+                    <option value="168">168 hours (1 week)</option>
+                    <option value="336">336 hours (2 weeks)</option>
+                  </select>
+                </div>
+
+                {/* Blockchain Info */}
+                <div style={{ fontSize: '12px', color: '#888', lineHeight: '1.4' }}>
+                  ℹ️ <strong>Blockchain Features:</strong><br/>
+                  • Your SETC tokens will be staked until settlement<br/>
+                  • Early settlement earns bonus rewards<br/>
+                  • Late settlement may result in penalty<br/>
+                  • After deadline, expense can be liquidated by others
+                </div>
+              </>
+            )}
           </div>
 
           {/* Split Type */}

@@ -1,1 +1,56 @@
-import React from 'react';\nimport { Box, CircularProgress, Typography } from '@mui/material';\n\ninterface LoadingSpinnerProps {\n  size?: number;\n  message?: string;\n  fullScreen?: boolean;\n  color?: 'primary' | 'secondary' | 'inherit';\n}\n\nconst LoadingSpinner: React.FC<LoadingSpinnerProps> = ({\n  size = 40,\n  message = 'Loading...',\n  fullScreen = false,\n  color = 'primary',\n}) => {\n  const content = (\n    <Box\n      display=\"flex\"\n      flexDirection=\"column\"\n      alignItems=\"center\"\n      justifyContent=\"center\"\n      gap={2}\n    >\n      <CircularProgress size={size} color={color} />\n      {message && (\n        <Typography variant=\"body2\" color=\"text.secondary\">\n          {message}\n        </Typography>\n      )}\n    </Box>\n  );\n\n  if (fullScreen) {\n    return (\n      <Box\n        position=\"fixed\"\n        top={0}\n        left={0}\n        right={0}\n        bottom={0}\n        display=\"flex\"\n        alignItems=\"center\"\n        justifyContent=\"center\"\n        bgcolor=\"rgba(0, 0, 0, 0.5)\"\n        zIndex={9999}\n      >\n        {content}\n      </Box>\n    );\n  }\n\n  return content;\n};\n\nexport default LoadingSpinner;
+import React from 'react';
+import { Box, CircularProgress, Typography } from '@mui/material';
+
+interface LoadingSpinnerProps {
+  size?: number;
+  message?: string;
+  fullScreen?: boolean;
+  color?: 'primary' | 'secondary' | 'inherit';
+}
+
+const LoadingSpinner: React.FC<LoadingSpinnerProps> = ({
+  size = 40,
+  message = 'Loading...',
+  fullScreen = false,
+  color = 'primary',
+}) => {
+  const content = (
+    <Box
+      display="flex"
+      flexDirection="column"
+      alignItems="center"
+      justifyContent="center"
+      gap={2}
+    >
+      <CircularProgress size={size} color={color} />
+      {message && (
+        <Typography variant="body2" color="text.secondary">
+          {message}
+        </Typography>
+      )}
+    </Box>
+  );
+
+  if (fullScreen) {
+    return (
+      <Box
+        position="fixed"
+        top={0}
+        left={0}
+        right={0}
+        bottom={0}
+        display="flex"
+        alignItems="center"
+        justifyContent="center"
+        bgcolor="rgba(0, 0, 0, 0.5)"
+        zIndex={9999}
+      >
+        {content}
+      </Box>
+    );
+  }
+
+  return content;
+};
+
+export default LoadingSpinner;

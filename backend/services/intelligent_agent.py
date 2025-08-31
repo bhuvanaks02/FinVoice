@@ -469,10 +469,10 @@ EXPENSE EXAMPLES:
             
             # Create group expense with pending approval status
             cursor.execute("""
-                INSERT INTO group_expenses (group_id, created_by, title, description, amount, category, approval_status, status, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO group_expenses (group_id, created_by, user_id, title, description, amount, category, approval_status, status, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
-            """, (group['id'], user_id, description, description, amount, category, 'pending', 'pending_approval', datetime.now()))
+            """, (group['id'], user_id, user_id, description, description, amount, category, 'pending', 'pending_approval', datetime.now()))
             
             expense_id = cursor.fetchone()['id']
             

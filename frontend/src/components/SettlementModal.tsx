@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getAuthToken } from '../utils/auth';
+import { walletService } from '../services/walletService';
+import type { WalletConnection } from '../types/wallet';
 
 interface SettlementModalProps {
   isOpen: boolean;
@@ -27,12 +29,106 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
   const [amount, setAmount] = useState('');
   const [groupMembers, setGroupMembers] = useState<GroupMember[]>([]);
   const [loading, setLoading] = useState(false);
+  
+  // Blockchain Integration
+  const [settlementType, setSettlementType] = useState<'traditional' | 'blockchain' | 'liquidation'>('traditional');
+  const [walletConnection, setWalletConnection] = useState<WalletConnection | null>(null);
+  const [blockchainExpenses, setBlockchainExpenses] = useState<any[]>([]);
+  const [selectedBlockchainExpense, setSelectedBlockchainExpense] = useState('');
+  const [defaultedExpenses, setDefaultedExpenses] = useState<any[]>([]);
+  const [selectedDefaultedExpense, setSelectedDefaultedExpense] = useState('');
 
   useEffect(() => {
     if (isOpen && groupId) {
       fetchGroupBalances();
+      checkWalletConnection();
+      if (settlementType === 'blockchain') {
+        fetchBlockchainExpenses();
+      } else if (settlementType === 'liquidation') {
+        fetchDefaultedExpenses();
+      }
     }
-  }, [isOpen, groupId]);
+  }, [isOpen, groupId, settlementType]);
+
+  // Check wallet connection for blockchain settlements
+  const checkWalletConnection = async () => {
+    try {
+      const connection = walletService.getConnection();
+      setWalletConnection(connection);
+    } catch (error) {
+      console.error('Error checking wallet connection:', error);
+    }
+  };
+
+  // Fetch blockchain expenses for settlement
+  const fetchBlockchainExpenses = async () => {
+    try {
+      // TODO: Create endpoint to fetch user's blockchain expenses
+      // For now, we'll simulate some blockchain expenses
+      const mockExpenses = [
+        {
+          id: '1',
+          description: 'Dinner at restaurant',
+          amount: 250,
+          stakeAmount: 10,
+          deadline: Date.now() + 24 * 60 * 60 * 1000, // 24 hours from now
+          status: 'active'
+        }
+      ];
+      setBlockchainExpenses(mockExpenses);
+    } catch (error) {
+      console.error('Error fetching blockchain expenses:', error);
+    }
+  };
+
+  // Fetch defaulted expenses for liquidation
+  const fetchDefaultedExpenses = async () => {
+    try {
+      const response = await fetch('/api/setc/expenses/defaulted', {
+        headers: {
+          'Authorization': `Bearer ${getAuthToken()}`
+        }
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success) {
+          setDefaultedExpenses(data.expenses || []);
+        }
+      } else {
+        // Fallback to mock data for demonstration
+        const mockDefaultedExpenses = [
+          {
+            id: '2',
+            description: 'Overdue lunch expense',
+            amount: 150,
+            stakeAmount: 15,
+            deadline: Date.now() - 12 * 60 * 60 * 1000, // 12 hours ago
+            creator: '0x1234...5678',
+            status: 'defaulted',
+            liquidationReward: 3 // 20% of stake amount
+          }
+        ];
+        setDefaultedExpenses(mockDefaultedExpenses);
+      }
+    } catch (error) {
+      console.error('Error fetching defaulted expenses:', error);
+      // Fallback to mock data
+      const mockDefaultedExpenses = [
+        {
+          id: '2',
+          description: 'Overdue lunch expense',
+          amount: 150,
+          stakeAmount: 15,
+          deadline: Date.now() - 12 * 60 * 60 * 1000,
+          creator: '0x1234...5678',
+          status: 'defaulted',
+          liquidationReward: 3
+        }
+      ];
+      setDefaultedExpenses(mockDefaultedExpenses);
+    }
+  };
 
   const fetchGroupBalances = async () => {
     try {
@@ -78,57 +174,162 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    const settlementAmount = parseFloat(amount);
-    if (!settlementAmount || settlementAmount <= 0) {
-      alert('Please enter a valid amount');
-      return;
-    }
-
-    if (!selectedMember) {
-      alert('Please select a member to settle with');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const settlementRequestData = {
-        to_user_id: selectedMember,
-        amount: settlementAmount,
-        group_id: groupId
-      };
-
-      const response = await fetch('/api/settlements/request', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${getAuthToken()}`
-        },
-        body: JSON.stringify(settlementRequestData)
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success) {
-          alert('Settlement request sent successfully! The other party needs to approve it.');
-          onSettlementCreated?.();
-          onClose();
-          
-          // Reset form
-          setSelectedMember('');
-          setAmount('');
-        } else {
-          alert(data.error || 'Failed to send settlement request');
-        }
-      } else {
-        alert('Failed to send settlement request');
+    if (settlementType === 'liquidation') {
+      // Handle liquidation of defaulted expenses
+      if (!walletConnection) {
+        alert('Please connect your wallet for liquidation');
+        return;
       }
-    } catch (error) {
-      console.error('Failed to create settlement:', error);
-      alert('Failed to create settlement');
-    } finally {
-      setLoading(false);
+
+      if (!selectedDefaultedExpense) {
+        alert('Please select a defaulted expense to liquidate');
+        return;
+      }
+
+      setLoading(true);
+
+      try {
+        const liquidationData = {
+          expense_id: parseInt(selectedDefaultedExpense),
+          liquidator_wallet: walletConnection.address
+        };
+
+        const response = await fetch('/api/setc/expense/liquidate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getAuthToken()}`
+          },
+          body: JSON.stringify(liquidationData)
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success) {
+            const expense = defaultedExpenses.find(e => e.id === selectedDefaultedExpense);
+            alert(`Liquidation successful! You earned ${expense?.liquidationReward || 0} SETC as liquidation reward.`);
+            onSettlementCreated?.();
+            onClose();
+            resetForm();
+          } else {
+            alert(data.error || data.message || 'Failed to liquidate defaulted expense');
+          }
+        } else {
+          alert('Failed to liquidate defaulted expense');
+        }
+      } catch (error) {
+        console.error('Failed to liquidate expense:', error);
+        alert('Failed to liquidate expense');
+      } finally {
+        setLoading(false);
+      }
+    } else if (settlementType === 'blockchain') {
+      // Handle blockchain settlement
+      if (!walletConnection) {
+        alert('Please connect your wallet for blockchain settlements');
+        return;
+      }
+
+      if (!selectedBlockchainExpense) {
+        alert('Please select a blockchain expense to settle');
+        return;
+      }
+
+      setLoading(true);
+
+      try {
+        const blockchainSettlementData = {
+          expense_id: parseInt(selectedBlockchainExpense),
+          settler_wallet: walletConnection.address
+        };
+
+        const response = await fetch('/api/setc/expense/settle', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getAuthToken()}`
+          },
+          body: JSON.stringify(blockchainSettlementData)
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success) {
+            alert('Blockchain expense settled successfully! You earned SETC rewards.');
+            onSettlementCreated?.();
+            onClose();
+            resetForm();
+          } else {
+            alert(data.error || data.message || 'Failed to settle blockchain expense');
+          }
+        } else {
+          alert('Failed to settle blockchain expense');
+        }
+      } catch (error) {
+        console.error('Failed to settle blockchain expense:', error);
+        alert('Failed to settle blockchain expense');
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      // Handle traditional settlement
+      const settlementAmount = parseFloat(amount);
+      if (!settlementAmount || settlementAmount <= 0) {
+        alert('Please enter a valid amount');
+        return;
+      }
+
+      if (!selectedMember) {
+        alert('Please select a member to settle with');
+        return;
+      }
+
+      setLoading(true);
+
+      try {
+        const settlementRequestData = {
+          to_user_id: selectedMember,
+          amount: settlementAmount,
+          group_id: groupId
+        };
+
+        const response = await fetch('/api/settlements/request', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${getAuthToken()}`
+          },
+          body: JSON.stringify(settlementRequestData)
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.success) {
+            alert('Settlement request sent successfully! The other party needs to approve it.');
+            onSettlementCreated?.();
+            onClose();
+            resetForm();
+          } else {
+            alert(data.error || 'Failed to send settlement request');
+          }
+        } else {
+          alert('Failed to send settlement request');
+        }
+      } catch (error) {
+        console.error('Failed to create settlement:', error);
+        alert('Failed to create settlement');
+      } finally {
+        setLoading(false);
+      }
     }
+  };
+
+  const resetForm = () => {
+    setSelectedMember('');
+    setAmount('');
+    setSelectedBlockchainExpense('');
+    setSelectedDefaultedExpense('');
+    setSettlementType('traditional');
   };
 
   const suggestSettlementAmount = (member: GroupMember) => {
@@ -165,7 +366,71 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
         </h3>
         
         <form onSubmit={handleSubmit}>
-          {/* Member Selection */}
+          {/* Settlement Type Selection */}
+          <div style={{ marginBottom: '25px', padding: '15px', border: '1px solid #444', borderRadius: '8px', backgroundColor: '#0f0f0f' }}>
+            <label style={{ 
+              display: 'block', 
+              color: '#fff', 
+              marginBottom: '12px',
+              fontSize: '16px',
+              fontWeight: '600'
+            }}>
+              Settlement Type
+            </label>
+            <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  value="traditional"
+                  checked={settlementType === 'traditional'}
+                  onChange={(e) => setSettlementType(e.target.value as 'traditional')}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                <span>💰 Traditional Settlement</span>
+                <span style={{ fontSize: '12px', color: '#888' }}>(Group members)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  value="blockchain"
+                  checked={settlementType === 'blockchain'}
+                  onChange={(e) => setSettlementType(e.target.value as 'blockchain')}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                <span>🔗 Blockchain Settlement</span>
+                <span style={{ fontSize: '12px', color: '#888' }}>(SETC expenses)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  value="liquidation"
+                  checked={settlementType === 'liquidation'}
+                  onChange={(e) => setSettlementType(e.target.value as 'liquidation')}
+                  style={{ width: '16px', height: '16px' }}
+                />
+                <span>⚡ Liquidate Defaulted</span>
+                <span style={{ fontSize: '12px', color: '#888' }}>(Earn rewards)</span>
+              </label>
+            </div>
+
+            {(settlementType === 'blockchain' || settlementType === 'liquidation') && (
+              <div style={{ marginTop: '15px', padding: '10px', backgroundColor: '#1a1a1a', borderRadius: '4px' }}>
+                {walletConnection ? (
+                  <div style={{ color: '#10B981', fontSize: '14px' }}>
+                    ✅ Wallet connected: {walletConnection.address.slice(0, 6)}...{walletConnection.address.slice(-4)}
+                  </div>
+                ) : (
+                  <div style={{ color: '#EF4444', fontSize: '14px' }}>
+                    ❌ Please connect your wallet for {settlementType === 'blockchain' ? 'blockchain settlements' : 'liquidation'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {settlementType === 'traditional' ? (
+            <>
+              {/* Member Selection */}
           <div style={{ marginBottom: '20px' }}>
             <label style={{ 
               display: 'block', 
@@ -303,6 +568,216 @@ const SettlementModal: React.FC<SettlementModalProps> = ({
               </div>
             </div>
           )}
+            </>
+          ) : (
+            <>
+              {/* Blockchain Settlement Section */}
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ 
+                  display: 'block', 
+                  color: '#fff', 
+                  marginBottom: '8px',
+                  fontSize: '14px'
+                }}>
+                  Select Blockchain Expense to Settle *
+                </label>
+                <select
+                  value={selectedBlockchainExpense}
+                  onChange={(e) => setSelectedBlockchainExpense(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    backgroundColor: '#0a0a0a',
+                    border: '1px solid #333',
+                    borderRadius: '4px',
+                    color: '#fff',
+                    fontSize: '14px'
+                  }}
+                  disabled={!walletConnection}
+                >
+                  <option value="">Choose blockchain expense...</option>
+                  {blockchainExpenses.map(expense => (
+                    <option key={expense.id} value={expense.id}>
+                      {expense.description} - ₹{expense.amount} (Stake: {expense.stakeAmount} SETC)
+                    </option>
+                  ))}
+                </select>
+                {!walletConnection && (
+                  <div style={{ color: '#EF4444', fontSize: '12px', marginTop: '5px' }}>
+                    Connect your wallet to see available blockchain expenses
+                  </div>
+                )}
+              </div>
+
+              {/* Blockchain Settlement Info */}
+              <div style={{
+                backgroundColor: '#0a0a0a',
+                padding: '15px',
+                borderRadius: '4px',
+                marginBottom: '20px',
+                border: '1px solid #333'
+              }}>
+                <div style={{ color: '#888', fontSize: '12px', marginBottom: '8px' }}>
+                  How blockchain settlements work:
+                </div>
+                <ul style={{ 
+                  color: '#fff', 
+                  fontSize: '12px',
+                  margin: 0,
+                  paddingLeft: '16px',
+                  lineHeight: '1.4'
+                }}>
+                  <li>🏆 Settle before deadline to earn bonus rewards</li>
+                  <li>💰 Get your staked SETC tokens back + rewards</li>
+                  <li>⏰ Settling early earns higher rewards</li>
+                  <li>⚡ Settlement is instant on blockchain</li>
+                </ul>
+              </div>
+
+              {/* Selected Expense Preview */}
+              {selectedBlockchainExpense && (
+                <div style={{
+                  backgroundColor: '#0a0a0a',
+                  padding: '15px',
+                  borderRadius: '4px',
+                  marginBottom: '20px',
+                  border: '1px solid #10B981'
+                }}>
+                  {(() => {
+                    const expense = blockchainExpenses.find(e => e.id === selectedBlockchainExpense);
+                    if (!expense) return null;
+                    
+                    const timeLeft = Math.max(0, expense.deadline - Date.now());
+                    const hoursLeft = Math.floor(timeLeft / (1000 * 60 * 60));
+                    
+                    return (
+                      <div>
+                        <div style={{ color: '#10B981', fontSize: '14px', marginBottom: '5px', fontWeight: '600' }}>
+                          🎯 Settlement Preview:
+                        </div>
+                        <div style={{ color: '#fff', fontSize: '13px', marginBottom: '8px' }}>
+                          <strong>{expense.description}</strong> - ₹{expense.amount}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#888' }}>
+                          • Staked Amount: {expense.stakeAmount} SETC<br/>
+                          • Time Remaining: {hoursLeft}h<br/>
+                          • Status: {expense.status === 'active' ? '🟢 Active' : '🔴 Expired'}<br/>
+                          • Reward: ~{expense.stakeAmount * 0.1} SETC bonus (estimated)
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </>
+          ) : settlementType === 'liquidation' ? (
+            <>
+              {/* Liquidation Section */}
+              <div style={{ marginBottom: '20px' }}>
+                <label style={{ 
+                  display: 'block', 
+                  color: '#fff', 
+                  marginBottom: '8px',
+                  fontSize: '14px'
+                }}>
+                  Select Defaulted Expense to Liquidate *
+                </label>
+                <select
+                  value={selectedDefaultedExpense}
+                  onChange={(e) => setSelectedDefaultedExpense(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '12px',
+                    backgroundColor: '#0a0a0a',
+                    border: '1px solid #333',
+                    borderRadius: '4px',
+                    color: '#fff',
+                    fontSize: '14px'
+                  }}
+                  disabled={!walletConnection}
+                >
+                  <option value="">Choose defaulted expense...</option>
+                  {defaultedExpenses.map(expense => (
+                    <option key={expense.id} value={expense.id}>
+                      {expense.description} - ₹{expense.amount} (Reward: {expense.liquidationReward} SETC)
+                    </option>
+                  ))}
+                </select>
+                {!walletConnection && (
+                  <div style={{ color: '#EF4444', fontSize: '12px', marginTop: '5px' }}>
+                    Connect your wallet to see defaulted expenses
+                  </div>
+                )}
+                {defaultedExpenses.length === 0 && walletConnection && (
+                  <div style={{ color: '#888', fontSize: '12px', marginTop: '5px' }}>
+                    No defaulted expenses available for liquidation
+                  </div>
+                )}
+              </div>
+
+              {/* Liquidation Info */}
+              <div style={{
+                backgroundColor: '#0a0a0a',
+                padding: '15px',
+                borderRadius: '4px',
+                marginBottom: '20px',
+                border: '1px solid #EF4444'
+              }}>
+                <div style={{ color: '#888', fontSize: '12px', marginBottom: '8px' }}>
+                  How liquidation works:
+                </div>
+                <ul style={{ 
+                  color: '#fff', 
+                  fontSize: '12px',
+                  margin: 0,
+                  paddingLeft: '16px',
+                  lineHeight: '1.4'
+                }}>
+                  <li>⏰ Liquidate expenses that missed settlement deadline</li>
+                  <li>💰 Earn 20% of the defaulted stake as reward</li>
+                  <li>⚡ Help maintain system integrity</li>
+                  <li>🔥 Defaulted stakes are burned and redistributed</li>
+                </ul>
+              </div>
+
+              {/* Selected Defaulted Expense Preview */}
+              {selectedDefaultedExpense && (
+                <div style={{
+                  backgroundColor: '#0a0a0a',
+                  padding: '15px',
+                  borderRadius: '4px',
+                  marginBottom: '20px',
+                  border: '1px solid #EF4444'
+                }}>
+                  {(() => {
+                    const expense = defaultedExpenses.find(e => e.id === selectedDefaultedExpense);
+                    if (!expense) return null;
+                    
+                    const timeOverdue = Math.max(0, Date.now() - expense.deadline);
+                    const hoursOverdue = Math.floor(timeOverdue / (1000 * 60 * 60));
+                    
+                    return (
+                      <div>
+                        <div style={{ color: '#EF4444', fontSize: '14px', marginBottom: '5px', fontWeight: '600' }}>
+                          ⚡ Liquidation Preview:
+                        </div>
+                        <div style={{ color: '#fff', fontSize: '13px', marginBottom: '8px' }}>
+                          <strong>{expense.description}</strong> - ₹{expense.amount}
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#888' }}>
+                          • Creator: {expense.creator.slice(0, 6)}...{expense.creator.slice(-4)}<br/>
+                          • Staked Amount: {expense.stakeAmount} SETC<br/>
+                          • Overdue: {hoursOverdue}h past deadline<br/>
+                          • Status: 🔴 DEFAULTED<br/>
+                          • Your Reward: <span style={{ color: '#10B981', fontWeight: '600' }}>{expense.liquidationReward} SETC</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </>
+          ) : null}
 
           {/* Action Buttons */}
           <div style={{

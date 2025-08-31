@@ -195,8 +195,7 @@ typechain/
 typechain-types/
 
 # Only exclude local development deployments
-hardhat/deployments/localhost/
-hardhat/deployments/hardhat/
+
 
 # Browser automation
 downloads/

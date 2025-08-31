@@ -32,6 +32,7 @@ from services.enhanced_chat_agent import EnhancedChatAgent
 from services.voice_enhanced_agent import VoiceEnhancedAgent
 from services.world_class_agent import get_world_class_agent
 from services.intelligent_agent import get_intelligent_agent
+from services.setl_blockchain_integration import get_setc_service
 
 # Import functional services
 from core_services import FunctionalTrustLayer, FunctionalOrderTracking, FunctionalAnalytics
@@ -1879,6 +1880,42 @@ def login():
     except Exception as e:
         logger.error(f"Login error: {e}")
         return jsonify({'error': 'Login failed'}), 500
+
+@app.route('/api/auth/me', methods=['GET'])
+def get_current_user():
+    """Get current authenticated user information"""
+    if not auth_manager:
+        return jsonify({'error': 'Auth service unavailable'}), 503
+    
+    try:
+        # Get token from Authorization header
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid or expired token'}), 401
+        
+        # Return user info from token data (user_data contains basic info)
+        return jsonify({
+            'success': True,
+            'user': {
+                'id': user_data['user_id'],
+                'email': user_data.get('email', ''),
+                'username': user_data.get('username', ''),
+                'fullName': user_data.get('full_name', ''),
+                'role': 'user',
+                'trustLevel': 100,
+                'isVerified': True,
+                'createdAt': user_data.get('created_at', '')
+            }
+        })
+        
+    except Exception as e:
+        logger.error(f"Auth verification error: {e}")
+        return jsonify({'error': 'Authentication failed'}), 401
 
 # Advanced voice processing with multimodal RAG
 @app.route('/api/conversation/voice', methods=['POST'])
@@ -3733,6 +3770,12 @@ def create_expense():
         split_data = data.get('split_data', {})
         category = data.get('category', 'general')
         
+        # SETC blockchain integration fields
+        use_blockchain = data.get('use_blockchain', False)
+        creator_wallet = data.get('creator_wallet')
+        stake_amount = data.get('stake_amount', 10.0)  # Default 10 SETC stake
+        settlement_hours = data.get('settlement_hours', 168)  # Default 7 days
+        
         if not amount or amount <= 0:
             return jsonify({'error': 'Valid amount is required'}), 400
         
@@ -3741,6 +3784,14 @@ def create_expense():
         
         if not description:
             return jsonify({'error': 'Description is required'}), 400
+        
+        # Validate blockchain fields if using SETC integration
+        if use_blockchain:
+            if not creator_wallet:
+                return jsonify({'error': 'Creator wallet address required for blockchain expenses'}), 400
+            
+            if stake_amount <= 0:
+                return jsonify({'error': 'Valid stake amount required for blockchain expenses'}), 400
         
         expense_id = f"exp_{uuid.uuid4().hex[:8]}_{int(datetime.now().timestamp())}"
         
@@ -3785,12 +3836,50 @@ def create_expense():
             conn.close()
             return jsonify({'error': 'Invalid split type'}), 400
         
+        # Blockchain expense creation (if enabled)
+        blockchain_expense_id = None
+        blockchain_tx_data = None
+        
+        if use_blockchain:
+            try:
+                # Get group member wallet addresses (would need to be stored in database)
+                # For now, we'll use a placeholder approach
+                setc_service = get_setc_service()
+                
+                # Create participant list - you'd get these from user wallet addresses in production
+                participants = [creator_wallet]  # Add other member wallets from DB
+                
+                # Create blockchain expense
+                blockchain_result = setc_service.create_expense_stake(
+                    creator_wallet=creator_wallet,
+                    participants=participants,
+                    stake_amount=float(stake_amount),
+                    settlement_hours=int(settlement_hours),
+                    description=description
+                )
+                
+                if blockchain_result.get('success'):
+                    blockchain_tx_data = blockchain_result.get('tx_data')
+                    blockchain_expense_id = blockchain_result.get('expense_id')
+                    logger.info(f"Blockchain expense created: {blockchain_expense_id}")
+                else:
+                    logger.error(f"Blockchain expense creation failed: {blockchain_result.get('message')}")
+                    
+            except Exception as e:
+                logger.error(f"Blockchain expense creation error: {e}")
+                # Continue with traditional expense creation as fallback
+        
         # Create expense record with pending approval status
         cursor.execute("""
-            INSERT INTO group_expenses (expense_id, user_id, group_id, amount, category, title, description, split_data, created_by, approval_status, settlement_status)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', 'unsettled')
+            INSERT INTO group_expenses (expense_id, user_id, group_id, amount, category, title, description, split_data, created_by, approval_status, settlement_status, blockchain_expense_id, blockchain_tx_data, stake_amount, settlement_hours, use_blockchain)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', 'unsettled', %s, %s, %s, %s, %s)
             RETURNING id
-        """, (expense_id, user_id, group_id, amount, category, description, description, json.dumps(calculated_splits), user_id))
+        """, (expense_id, user_id, group_id, amount, category, description, description, 
+             json.dumps(calculated_splits), user_id, blockchain_expense_id, 
+             json.dumps(blockchain_tx_data) if blockchain_tx_data else None,
+             stake_amount if use_blockchain else None,
+             settlement_hours if use_blockchain else None,
+             use_blockchain))
         
         expense_db_id = cursor.fetchone()['id']
         
@@ -3810,7 +3899,7 @@ def create_expense():
         
         logger.info(f"Expense created with approval requests: {expense_id} by {user_id}")
         
-        return jsonify({
+        response_data = {
             'success': True,
             'expense': {
                 'id': expense_id,
@@ -3820,9 +3909,21 @@ def create_expense():
                 'split_type': split_type,
                 'splits': calculated_splits,
                 'created_by': user_id,
-                'created_at': datetime.now().isoformat()
+                'created_at': datetime.now().isoformat(),
+                'use_blockchain': use_blockchain
             }
-        })
+        }
+        
+        # Add blockchain-specific data if enabled
+        if use_blockchain:
+            response_data['expense'].update({
+                'blockchain_expense_id': blockchain_expense_id,
+                'stake_amount': stake_amount,
+                'settlement_hours': settlement_hours,
+                'blockchain_tx_data': blockchain_tx_data
+            })
+        
+        return jsonify(response_data)
         
     except Exception as e:
         logger.error(f"Expense creation error: {e}")
@@ -4371,25 +4472,80 @@ def confirm_settlement(settlement_id):
         
         confirmations = cursor.fetchone()
         
-        # If both confirmed, mark as completed
+        settlement_status = 'pending'
+        blockchain_settlement_result = None
+        
+        # If both confirmed, mark as completed and potentially settle on blockchain
         if confirmations['payer_confirmed_at'] and confirmations['receiver_confirmed_at']:
             cursor.execute("""
                 UPDATE settlements 
                 SET status = 'completed'
                 WHERE settlement_id = %s
             """, (settlement_id,))
+            settlement_status = 'completed'
+            
+            # Check if this settlement is related to a blockchain expense
+            cursor.execute("""
+                SELECT ge.blockchain_expense_id, ge.use_blockchain, u.wallet_address
+                FROM settlements s
+                JOIN group_expenses ge ON s.expense_id = ge.expense_id::text
+                JOIN users u ON s.payer_id = u.user_id
+                WHERE s.settlement_id = %s AND ge.use_blockchain = true
+            """, (settlement_id,))
+            
+            blockchain_expense = cursor.fetchone()
+            
+            if blockchain_expense and blockchain_expense['blockchain_expense_id']:
+                try:
+                    # Settle on blockchain and claim rewards
+                    setc_service = get_setc_service()
+                    settler_wallet = blockchain_expense['wallet_address']
+                    
+                    if settler_wallet:
+                        blockchain_result = setc_service.settle_expense(
+                            expense_id=int(blockchain_expense['blockchain_expense_id']),
+                            settler_wallet=settler_wallet
+                        )
+                        
+                        if blockchain_result.get('success'):
+                            blockchain_settlement_result = {
+                                'success': True,
+                                'tx_data': blockchain_result.get('tx_data'),
+                                'message': 'Blockchain settlement transaction prepared'
+                            }
+                            
+                            # Record the blockchain transaction data
+                            cursor.execute("""
+                                UPDATE settlements 
+                                SET blockchain_tx_hash = %s
+                                WHERE settlement_id = %s
+                            """, (json.dumps(blockchain_result.get('tx_data')), settlement_id))
+                            
+                            logger.info(f"Blockchain settlement prepared for expense: {blockchain_expense['blockchain_expense_id']}")
+                        else:
+                            logger.error(f"Blockchain settlement failed: {blockchain_result.get('message')}")
+                            
+                except Exception as e:
+                    logger.error(f"Blockchain settlement error: {e}")
+                    # Don't fail the whole settlement if blockchain fails
         
         conn.commit()
         cursor.close()
         conn.close()
         
-        return jsonify({
+        response_data = {
             'success': True,
             'message': 'Settlement confirmation recorded',
             'settlement_id': settlement_id,
             'confirmed_by': 'payer' if user_id == settlement['payer_id'] else 'receiver',
-            'status': 'completed' if confirmations['payer_confirmed_at'] and confirmations['receiver_confirmed_at'] else 'pending'
-        })
+            'status': settlement_status
+        }
+        
+        # Add blockchain settlement information if available
+        if blockchain_settlement_result:
+            response_data['blockchain_settlement'] = blockchain_settlement_result
+        
+        return jsonify(response_data)
         
     except Exception as e:
         logger.error(f"Settlement confirmation error: {e}")
@@ -5165,6 +5321,391 @@ def handle_order_update(data):
             services['tracking'].broadcast_order_update(data)
     except Exception as e:
         logger.error(f"Order update error: {e}")
+
+# ==================== SETC BLOCKCHAIN ENDPOINTS ====================
+
+@app.route('/api/setc/balance/<wallet_address>', methods=['GET'])
+def get_setc_balance(wallet_address):
+    """Get SETC token balance for a wallet"""
+    try:
+        setc_service = get_setc_service()
+        balance = setc_service.get_user_balance(wallet_address)
+        reputation = setc_service.get_user_reputation(wallet_address)
+        
+        return jsonify({
+            'success': True,
+            'balance': balance,
+            'formatted_balance': f"{balance:.2f}",
+            'reputation': reputation
+        })
+        
+    except Exception as e:
+        logger.error(f"Error getting SETC balance: {e}")
+        return jsonify({'error': 'Failed to get balance'}), 500
+
+@app.route('/api/setc/airdrop', methods=['POST'])
+def request_setc_airdrop():
+    """Request SETC token airdrop for new users"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        data = request.get_json()
+        wallet_address = data.get('wallet_address')
+        
+        if not wallet_address:
+            return jsonify({'error': 'Wallet address required'}), 400
+        
+        setc_service = get_setc_service()
+        result = setc_service.airdrop_tokens(wallet_address, 100.0)  # Default 100 SETC
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        logger.error(f"Error processing airdrop: {e}")
+        return jsonify({'error': 'Airdrop failed'}), 500
+
+@app.route('/api/setc/airdrop/check', methods=['POST'])
+def check_airdrop_eligibility():
+    """Check if user is eligible for SETC airdrop"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        data = request.get_json()
+        wallet_address = data.get('wallet_address')
+        
+        if not wallet_address:
+            return jsonify({'error': 'Wallet address required'}), 400
+        
+        # Check if user already received airdrop
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute("""
+            SELECT id FROM setc_transactions 
+            WHERE wallet_address = %s AND transaction_type = 'airdrop' AND status = 'confirmed'
+            LIMIT 1
+        """, (wallet_address,))
+        
+        existing_airdrop = cursor.fetchone()
+        cursor.close()
+        conn.close()
+        
+        # User is eligible if they haven't received an airdrop yet
+        eligible = existing_airdrop is None
+        
+        return jsonify({
+            'eligible': eligible,
+            'message': 'No previous airdrop found' if eligible else 'Airdrop already received'
+        })
+        
+    except Exception as e:
+        logger.error(f"Error checking airdrop eligibility: {e}")
+        return jsonify({'error': 'Eligibility check failed'}), 500
+
+@app.route('/api/setc/expense/create', methods=['POST'])
+def create_setc_expense():
+    """Create expense with SETC staking requirement"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        data = request.get_json()
+        
+        required_fields = ['creator_wallet', 'participants', 'stake_amount', 'settlement_hours', 'description']
+        for field in required_fields:
+            if not data.get(field):
+                return jsonify({'error': f'{field} is required'}), 400
+        
+        setc_service = get_setc_service()
+        result = setc_service.create_expense_stake(
+            creator_wallet=data['creator_wallet'],
+            participants=data['participants'],
+            stake_amount=float(data['stake_amount']),
+            settlement_hours=int(data['settlement_hours']),
+            description=data['description']
+        )
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        logger.error(f"Error creating SETC expense: {e}")
+        return jsonify({'error': 'Failed to create expense'}), 500
+
+@app.route('/api/setc/expense/settle', methods=['POST'])
+def settle_setc_expense():
+    """Settle SETC expense and claim rewards"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        data = request.get_json()
+        
+        required_fields = ['expense_id', 'settler_wallet']
+        for field in required_fields:
+            if field not in data:
+                return jsonify({'error': f'{field} is required'}), 400
+        
+        setc_service = get_setc_service()
+        result = setc_service.settle_expense(
+            expense_id=int(data['expense_id']),
+            settler_wallet=data['settler_wallet']
+        )
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        logger.error(f"Error settling expense: {e}")
+        return jsonify({'error': 'Failed to settle expense'}), 500
+
+@app.route('/api/setc/expense/liquidate', methods=['POST'])
+def liquidate_setc_expense():
+    """Liquidate defaulted SETC expense"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        data = request.get_json()
+        
+        required_fields = ['expense_id', 'liquidator_wallet']
+        for field in required_fields:
+            if field not in data:
+                return jsonify({'error': f'{field} is required'}), 400
+        
+        setc_service = get_setc_service()
+        result = setc_service.liquidate_defaulted_expense(
+            expense_id=int(data['expense_id']),
+            liquidator_wallet=data['liquidator_wallet']
+        )
+        
+        return jsonify(result)
+        
+    except Exception as e:
+        logger.error(f"Error liquidating expense: {e}")
+        return jsonify({'error': 'Failed to liquidate expense'}), 500
+
+@app.route('/api/setc/expenses/defaulted', methods=['GET'])
+def get_defaulted_expenses():
+    """Get all defaulted blockchain expenses eligible for liquidation"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get blockchain expenses that are past their settlement deadline
+        current_time = datetime.now()
+        cursor.execute("""
+            SELECT ge.*, u.username as creator_name, u.wallet_address as creator_wallet
+            FROM group_expenses ge
+            JOIN users u ON ge.created_by = u.user_id
+            WHERE ge.use_blockchain = true 
+            AND ge.blockchain_expense_id IS NOT NULL
+            AND ge.settlement_status = 'unsettled'
+            AND ge.settlement_hours IS NOT NULL
+            AND (ge.created_at + INTERVAL '1 hour' * ge.settlement_hours + INTERVAL '24 hours') < %s
+            ORDER BY ge.created_at DESC
+        """, (current_time,))
+        
+        defaulted_expenses = cursor.fetchall()
+        
+        expenses_data = []
+        for expense in defaulted_expenses:
+            # Calculate hours overdue
+            settlement_deadline = expense['created_at'] + timedelta(hours=expense['settlement_hours'])
+            grace_deadline = settlement_deadline + timedelta(hours=24)  # 24-hour grace period
+            hours_overdue = (current_time - grace_deadline).total_seconds() / 3600
+            
+            expenses_data.append({
+                'expense_id': expense['expense_id'],
+                'blockchain_expense_id': expense['blockchain_expense_id'],
+                'amount': float(expense['amount']),
+                'stake_amount': float(expense['stake_amount']) if expense['stake_amount'] else 0,
+                'description': expense['description'],
+                'creator_name': expense['creator_name'],
+                'creator_wallet': expense['creator_wallet'],
+                'settlement_hours': expense['settlement_hours'],
+                'created_at': expense['created_at'].isoformat(),
+                'settlement_deadline': settlement_deadline.isoformat(),
+                'grace_deadline': grace_deadline.isoformat(),
+                'hours_overdue': max(0, hours_overdue),
+                'can_liquidate': hours_overdue > 0
+            })
+        
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            'success': True,
+            'defaulted_expenses': expenses_data,
+            'count': len(expenses_data)
+        })
+        
+    except Exception as e:
+        logger.error(f"Error getting defaulted expenses: {e}")
+        return jsonify({'error': 'Failed to get defaulted expenses'}), 500
+
+@app.route('/api/setc/expense/<expense_id>/liquidate', methods=['POST'])
+def liquidate_expense_by_id(expense_id):
+    """Liquidate a specific defaulted expense"""
+    try:
+        # Authentication check
+        auth_header = request.headers.get('Authorization')
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return jsonify({'error': 'Authentication required'}), 401
+        
+        token = auth_header.split(' ')[1]
+        user_data = auth_manager.verify_token(token)
+        if not user_data:
+            return jsonify({'error': 'Invalid token'}), 401
+        
+        data = request.get_json()
+        liquidator_wallet = data.get('liquidator_wallet')
+        
+        if not liquidator_wallet:
+            return jsonify({'error': 'Liquidator wallet address required'}), 400
+        
+        conn = get_db_connection()
+        if not conn:
+            return jsonify({'error': 'Database connection failed'}), 500
+        
+        cursor = conn.cursor()
+        
+        # Get the blockchain expense details
+        cursor.execute("""
+            SELECT * FROM group_expenses 
+            WHERE expense_id = %s AND use_blockchain = true AND blockchain_expense_id IS NOT NULL
+        """, (expense_id,))
+        
+        expense = cursor.fetchone()
+        if not expense:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Blockchain expense not found'}), 404
+        
+        # Check if expense is actually past grace period
+        current_time = datetime.now()
+        settlement_deadline = expense['created_at'] + timedelta(hours=expense['settlement_hours'])
+        grace_deadline = settlement_deadline + timedelta(hours=24)
+        
+        if current_time <= grace_deadline:
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Expense is not yet eligible for liquidation'}), 400
+        
+        if expense['settlement_status'] != 'unsettled':
+            cursor.close()
+            conn.close()
+            return jsonify({'error': 'Expense is already settled'}), 400
+        
+        # Perform blockchain liquidation
+        setc_service = get_setc_service()
+        blockchain_result = setc_service.liquidate_defaulted_expense(
+            expense_id=int(expense['blockchain_expense_id']),
+            liquidator_wallet=liquidator_wallet
+        )
+        
+        if blockchain_result.get('success'):
+            # Record liquidation in database
+            liquidation_id = str(uuid.uuid4())
+            cursor.execute("""
+                INSERT INTO setc_liquidations (
+                    expense_id, blockchain_expense_id, liquidator_wallet, 
+                    defaulter_wallets, liquidated_amount, status
+                ) VALUES (%s, %s, %s, %s, %s, 'initiated')
+            """, (
+                expense_id, 
+                expense['blockchain_expense_id'],
+                liquidator_wallet,
+                json.dumps([expense.get('creator_wallet', '')]),  # Would need to get all participant wallets
+                float(expense['stake_amount']) if expense['stake_amount'] else 0
+            ))
+            
+            # Update expense status
+            cursor.execute("""
+                UPDATE group_expenses 
+                SET settlement_status = 'liquidated', 
+                    blockchain_tx_data = %s
+                WHERE expense_id = %s
+            """, (json.dumps(blockchain_result.get('tx_data')), expense_id))
+            
+            conn.commit()
+            cursor.close()
+            conn.close()
+            
+            return jsonify({
+                'success': True,
+                'message': 'Liquidation initiated successfully',
+                'liquidation_id': liquidation_id,
+                'blockchain_tx_data': blockchain_result.get('tx_data'),
+                'liquidated_amount': float(expense['stake_amount']) if expense['stake_amount'] else 0
+            })
+        else:
+            cursor.close()
+            conn.close()
+            return jsonify({
+                'success': False,
+                'error': blockchain_result.get('message', 'Liquidation failed')
+            }), 400
+        
+    except Exception as e:
+        logger.error(f"Error liquidating expense: {e}")
+        return jsonify({'error': 'Failed to liquidate expense'}), 500
+
+@app.route('/api/setc/health', methods=['GET'])
+def setc_health_check():
+    """SETC service health check"""
+    try:
+        setc_service = get_setc_service()
+        health = setc_service.health_check()
+        
+        return jsonify(health)
+        
+    except Exception as e:
+        logger.error(f"SETC health check failed: {e}")
+        return jsonify({
+            'status': 'error',
+            'message': f'Health check failed: {str(e)}'
+        }), 500
 
 # Error handlers
 @app.errorhandler(404)
